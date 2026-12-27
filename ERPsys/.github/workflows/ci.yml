@@ -68,6 +68,7 @@ jobs:
           done
           PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -v ON_ERROR_STOP=1 -f prisma/rls_policies.sql
           npm run db:seed
+          npm run db:seed:catalog
 
       - name: Verify strict RLS coverage
         run: |
