@@ -1,0 +1,11 @@
+.git
+.github
+data
+keys
+artifacts
+docs
+tests
+.env
+.env.*
+!infrastructure/deployment/.env.*.example
+node_modules

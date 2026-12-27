@@ -1,0 +1,359 @@
+// Separate Vendor Platform Database Schema (erpsys_platform_db)
+// CRITICAL: NEVER merge these tables into the customer ERP database.
+// NEVER store customer project records, financial records, documents, or plaintext backup keys here.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("VENDOR_DATABASE_URL")
+}
+
+model VendorRole {
+  id          String                 @id @default(uuid()) @db.Uuid
+  name        String                 @unique // SYSTEM_OWNER, LICENSE_ADMIN, SUPPORT_AGENT, SECURITY_ADMIN, BILLING_ADMIN
+  description String?
+  users       VendorUser[]
+  permissions VendorRolePermission[]
+  createdAt   DateTime               @default(now())
+}
+
+model VendorPermission {
+  id    String                 @id @default(uuid()) @db.Uuid
+  code  String                 @unique
+  roles VendorRolePermission[]
+}
+
+model VendorRolePermission {
+  roleId       String           @db.Uuid
+  permissionId String           @db.Uuid
+  role         VendorRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   VendorPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model VendorUser {
+  id           String             @id @default(uuid()) @db.Uuid
+  roleId       String             @db.Uuid
+  email        String             @unique
+  fullName     String
+  passwordHash String
+  totpSecretEnc String?           // AES-256-GCM encrypted TOTP secret
+  mfaEnabled   Boolean            @default(false)
+  isActive     Boolean            @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  role         VendorRole         @relation(fields: [roleId], references: [id])
+  auditLogs    PlatformAuditLog[]
+}
+
+model CustomerAccount {
+  id                  String               @id @default(uuid()) @db.Uuid
+  code                String               @unique
+  companyName         String
+  contactName         String
+  contactEmail        String
+  countryCode         String               @default("SA")
+  status              String               @default("ACTIVE") // ACTIVE, SUSPENDED, ARCHIVED
+  deploymentType      String               @default("SELF_HOSTED") // CLOUD, SELF_HOSTED
+  notes               String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  subscriptions       Subscription[]
+  licenses            License[]
+  servers             ServerRegistration[]
+  recoveryRequests    LicenseRecoveryRequest[]
+  migrationRequests   MigrationRequest[]
+  invoices            BillingInvoice[]
+  supportTickets      VendorSupportTicket[]
+}
+
+model CommercialPlan {
+  id              String         @id @default(uuid()) @db.Uuid
+  code            String         @unique
+  name            String
+  licenseType     String         // MONTHLY, ANNUAL, PERPETUAL
+  deploymentType  String         // CLOUD, SELF_HOSTED
+  maxUsers        Int
+  maxInstallations Int           @default(1)
+  gracePeriodDays Int            @default(7)
+  featuresJson    Json
+  priceAmount     Decimal        @db.Decimal(18, 2)
+  currency        String         @default("SAR")
+  isActive        Boolean        @default(true)
+  subscriptions   Subscription[]
+}
+
+model Subscription {
+  id                   String          @id @default(uuid()) @db.Uuid
+  customerId           String          @db.Uuid
+  planId               String?         @db.Uuid
+  licenseType          String          // MONTHLY, ANNUAL, PERPETUAL
+  status               String          @default("ACTIVE") // ACTIVE, PAST_DUE, EXPIRED, CANCELLED
+  startsAt             DateTime
+  endsAt               DateTime?
+  renewalDate          DateTime?
+  gracePeriodDays      Int             @default(7)
+  maintenanceExpiresAt DateTime?
+  updateEntitled       Boolean         @default(true)
+  paymentStatus        String          @default("PAID")
+  customAgreementNotes String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  customer             CustomerAccount @relation(fields: [customerId], references: [id])
+  plan                 CommercialPlan? @relation(fields: [planId], references: [id])
+  licenses             License[]
+  invoices             BillingInvoice[]
+}
+
+model License {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  licenseKeyId         String                   @unique // public license identifier
+  customerId           String                   @db.Uuid
+  subscriptionId       String?                  @db.Uuid
+  productId            String                   @default("ERPSYS-CONSTRUCTION")
+  licenseType          String                   // MONTHLY, ANNUAL, PERPETUAL
+  deploymentType       String                   // CLOUD, SELF_HOSTED
+  status               String                   @default("ACTIVE") // ACTIVE, SUSPENDED, REVOKED, EXPIRED
+  startsAt             DateTime
+  expiresAt            DateTime?
+  maintenanceExpiresAt DateTime?
+  gracePeriodDays      Int                      @default(7)
+  featuresJson         Json
+  maxUsers             Int
+  maxInstallations     Int                      @default(1)
+  licenseVersion       Int                      @default(1)
+  signedEnvelopeJson   Json?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+
+  customer             CustomerAccount          @relation(fields: [customerId], references: [id])
+  subscription         Subscription?            @relation(fields: [subscriptionId], references: [id])
+  activations          LicenseActivation[]
+  recoveryRequests     LicenseRecoveryRequest[]
+}
+
+model ServerRegistration {
+  id                    String              @id @default(uuid()) @db.Uuid
+  customerId            String              @db.Uuid
+  installationId        String              @unique
+  label                 String
+  serverFingerprintHash String
+  appVersion            String
+  lastSeenAt            DateTime?
+  status                String              @default("ACTIVE") // ACTIVE, DECOMMISSIONED, LOST
+  createdAt             DateTime            @default(now())
+
+  customer              CustomerAccount     @relation(fields: [customerId], references: [id])
+  activations           LicenseActivation[]
+}
+
+model LicenseActivation {
+  id             String              @id @default(uuid()) @db.Uuid
+  licenseId      String              @db.Uuid
+  serverId       String?             @db.Uuid
+  installationId String
+  activationNonce String
+  status         String              @default("ACTIVE") // ACTIVE, SUPERSEDED, REVOKED
+  supersededById String?             @db.Uuid
+  activatedAt    DateTime            @default(now())
+  supersededAt   DateTime?
+
+  license        License             @relation(fields: [licenseId], references: [id])
+  server         ServerRegistration? @relation(fields: [serverId], references: [id])
+
+  @@index([licenseId, status])
+}
+
+model LicenseRecoveryRequest {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  trackingNo          String                  @unique
+  customerId          String                  @db.Uuid
+  licenseId           String                  @db.Uuid
+  scenario            String                  // SERVER_LOSS, HARDWARE_FAILURE, etc.
+  newInstallationId   String
+  newFingerprintHash  String
+  reason              String
+  riskLevel           String                  @default("NORMAL") // NORMAL, HIGH
+  dualApprovalRequired Boolean                @default(false)
+  status              String                  @default("PENDING") // PENDING, APPROVED, REJECTED, ISSUED
+  firstApprovedBy     String?
+  secondApprovedBy    String?
+  decisionNote        String?
+  createdAt           DateTime                @default(now())
+  decidedAt           DateTime?
+
+  customer            CustomerAccount         @relation(fields: [customerId], references: [id])
+  license             License                 @relation(fields: [licenseId], references: [id])
+  recoveryAuth        RecoveryAuthorization?
+}
+
+model RecoveryAuthorization {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  recoveryRequestId     String                 @unique @db.Uuid
+  kmsKeyId              String
+  rewrapReference       String                 // Opaque KMS rewrap authorization reference (NEVER plaintext backup key!)
+  authorizedBy          String
+  expiresAt             DateTime
+  consumedAt            DateTime?
+  createdAt             DateTime               @default(now())
+
+  recoveryRequest       LicenseRecoveryRequest @relation(fields: [recoveryRequestId], references: [id])
+}
+
+model MigrationRequest {
+  id                        String              @id @default(uuid()) @db.Uuid
+  trackingNo                String              @unique
+  customerId                String              @db.Uuid
+  direction                 String              // CLOUD_TO_SELF_HOSTED, etc.
+  destinationDesc           String
+  dataExportAuthorized      Boolean             @default(true) // Separated from license transfer!
+  licenseTransferAuthorized Boolean             @default(false)
+  status                    String              @default("PENDING") // PENDING, INFO_REQUIRED, APPROVED, REJECTED, COMPLETED
+  notes                     String?
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  customer                  CustomerAccount     @relation(fields: [customerId], references: [id])
+  approvals                 MigrationApproval[]
+}
+
+model MigrationApproval {
+  id                 String           @id @default(uuid()) @db.Uuid
+  migrationRequestId String           @db.Uuid
+  reviewerId         String
+  decision           String           // APPROVED, REJECTED, INFO_REQUIRED
+  note               String?
+  decidedAt          DateTime         @default(now())
+
+  migrationRequest   MigrationRequest @relation(fields: [migrationRequestId], references: [id], onDelete: Cascade)
+}
+
+model SoftwareRelease {
+  id                   String          @id @default(uuid()) @db.Uuid
+  productId            String          @default("ERPSYS-CONSTRUCTION")
+  version              String          @unique
+  channel              String          @default("STABLE") // STABLE, SECURITY, MAINTENANCE
+  minCompatibleVersion String
+  requiresDbMigration  Boolean         @default(false)
+  expectedDowntimeMin  Int             @default(5)
+  releaseNotesAr       String
+  releaseNotesEn       String
+  signedManifestJson   Json
+  publishedBy          String
+  publishedAt          DateTime        @default(now())
+
+  packages             UpdatePackage[]
+  installations        UpdateInstallation[]
+}
+
+model UpdatePackage {
+  id          String          @id @default(uuid()) @db.Uuid
+  releaseId   String          @db.Uuid
+  filename    String
+  sha256      String
+  sizeBytes   Int
+  downloadUrl String
+  createdAt   DateTime        @default(now())
+
+  release     SoftwareRelease @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+}
+
+model UpdateInstallation {
+  id             String          @id @default(uuid()) @db.Uuid
+  releaseId      String          @db.Uuid
+  installationId String
+  status         String          // NOTIFIED, APPROVED, COMPLETED, FAILED, ROLLED_BACK
+  backupVerified Boolean         @default(false)
+  reportedAt     DateTime        @default(now())
+
+  release        SoftwareRelease @relation(fields: [releaseId], references: [id])
+}
+
+model BackupPolicy {
+  id                        String   @id @default(uuid()) @db.Uuid
+  scope                     String   @unique @default("DEFAULT")
+  dailyEnabled              Boolean  @default(true)
+  weeklyRecoveryRetainCount Int      @default(1) // Strictly 1 retained weekly recovery backup
+  mandatoryPreUpdateBackup  Boolean  @default(true)
+  encryptionAlgorithm       String   @default("AES-256-GCM")
+  updatedAt                 DateTime @updatedAt
+}
+
+model BillingInvoice {
+  id             String          @id @default(uuid()) @db.Uuid
+  invoiceNo      String          @unique
+  customerId     String          @db.Uuid
+  subscriptionId String?         @db.Uuid
+  amount         Decimal         @db.Decimal(18, 2)
+  vatAmount      Decimal         @db.Decimal(18, 2)
+  totalAmount    Decimal         @db.Decimal(18, 2)
+  currency       String          @default("SAR")
+  status         String          @default("ISSUED") // ISSUED, PAID, OVERDUE, VOID
+  dueDate        DateTime
+  createdAt      DateTime        @default(now())
+
+  customer       CustomerAccount @relation(fields: [customerId], references: [id])
+  subscription   Subscription?   @relation(fields: [subscriptionId], references: [id])
+  payments       PaymentRecord[]
+}
+
+model PaymentRecord {
+  id          String         @id @default(uuid()) @db.Uuid
+  invoiceId   String         @db.Uuid
+  referenceNo String         @unique
+  method      String
+  amount      Decimal        @db.Decimal(18, 2)
+  paidAt      DateTime       @default(now())
+
+  invoice     BillingInvoice @relation(fields: [invoiceId], references: [id])
+}
+
+model VendorSupportTicket {
+  id          String          @id @default(uuid()) @db.Uuid
+  ticketNo    String          @unique
+  customerId  String          @db.Uuid
+  category    String
+  subject     String
+  priority    String          @default("NORMAL")
+  status      String          @default("OPEN")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  customer    CustomerAccount @relation(fields: [customerId], references: [id])
+}
+
+model SecurityEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  severity    String   // LOW, MEDIUM, HIGH, CRITICAL
+  eventType   String
+  actorId     String?
+  targetId    String?
+  summary     String
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  @@index([severity, createdAt])
+}
+
+model PlatformAuditLog {
+  id           String      @id @default(uuid()) @db.Uuid
+  vendorUserId String?     @db.Uuid
+  action       String
+  entity       String
+  entityId     String
+  metadataJson Json?
+  ipAddress    String?
+  createdAt    DateTime    @default(now())
+
+  vendorUser   VendorUser? @relation(fields: [vendorUserId], references: [id])
+
+  @@index([entity, createdAt])
+}

@@ -1,0 +1,161 @@
+# Vendor Control Center + Licensing API + Update Service (Isolated Vendor Plane)
+# Strictly isolated from Customer ERP databases and business records.
+services:
+  vendor-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_DB: erpsys_platform_db
+      POSTGRES_USER: vendor_platform
+      POSTGRES_PASSWORD: ${VENDOR_POSTGRES_PASSWORD:?Set VENDOR_POSTGRES_PASSWORD}
+    volumes:
+      - vendor_pg_data:/var/lib/postgresql/data
+    networks: [vendor_internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vendor_platform -d erpsys_platform_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
+  vendor-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["redis-server", "--requirepass", "${VENDOR_REDIS_PASSWORD:?Set VENDOR_REDIS_PASSWORD}"]
+    networks: [vendor_internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${VENDOR_REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+
+  licensing-api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["node", "apps/licensing-api/src/server.ts"]
+    volumes:
+      - vendor_platform_data:/app/data
+      # Pre-populate Ed25519 keys via `npm run keygen` or supply LICENSE_*/UPDATE_* env vars from KMS before first boot.
+      - vendor_signing_keys:/app/keys:ro
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4200/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    environment:
+      NODE_ENV: production
+      HEALTH_PORT: 4200
+      LICENSING_API_HOST: 0.0.0.0
+      LICENSING_API_PORT: 4200
+      VENDOR_DATABASE_URL: postgresql://vendor_platform:${VENDOR_POSTGRES_PASSWORD}@vendor-postgres:5432/erpsys_platform_db
+      REDIS_URL: redis://:${VENDOR_REDIS_PASSWORD}@vendor-redis:6379
+      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
+      RATE_LIMIT_FAIL_MODE: closed
+      VENDOR_JWT_SECRET: ${VENDOR_JWT_SECRET:?Set >=32 char VENDOR_JWT_SECRET}
+      VENDOR_OWNER_EMAIL: ${VENDOR_OWNER_EMAIL:?Set VENDOR_OWNER_EMAIL}
+      VENDOR_OWNER_PASSWORD: ${VENDOR_OWNER_PASSWORD:?Set VENDOR_OWNER_PASSWORD}
+      VENDOR_OWNER_TOTP_SECRET: ${VENDOR_OWNER_TOTP_SECRET:?Set Base32 TOTP secret}
+    depends_on:
+      vendor-postgres:
+        condition: service_healthy
+      vendor-redis:
+        condition: service_healthy
+    networks: [vendor_internal]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+
+  update-service:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["node", "apps/update-service/src/server.ts"]
+    volumes:
+      - vendor_update_artifacts:/app/artifacts:ro
+    environment:
+      NODE_ENV: production
+      HEALTH_PORT: 4300
+      UPDATE_SERVICE_HOST: 0.0.0.0
+      UPDATE_SERVICE_PORT: 4300
+      UPDATE_ARTIFACTS_DIR: /app/artifacts
+      LICENSING_API_URL: http://licensing-api:4200
+    depends_on:
+      licensing-api:
+        condition: service_healthy
+    networks: [vendor_internal]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+
+  vendor-admin:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["node", "apps/vendor-admin/src/server.ts"]
+    environment:
+      NODE_ENV: production
+      HEALTH_PORT: 4100
+      VENDOR_ADMIN_HOST: 0.0.0.0
+      VENDOR_ADMIN_PORT: 4100
+      LICENSING_API_URL: http://licensing-api:4200
+      REDIS_URL: redis://:${VENDOR_REDIS_PASSWORD}@vendor-redis:6379
+    depends_on:
+      licensing-api:
+        condition: service_healthy
+      vendor-redis:
+        condition: service_healthy
+    networks: [vendor_internal]
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+
+  vendor-nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "443:443"
+    volumes:
+      - ../deployment/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${TLS_CERT_DIR:-./certs}:/etc/nginx/certs:ro
+    depends_on: [vendor-admin, licensing-api, update-service]
+    networks: [vendor_internal]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+
+volumes:
+  vendor_pg_data:
+  vendor_platform_data:
+  vendor_signing_keys:
+  vendor_update_artifacts:
+
+networks:
+  vendor_internal:
+    driver: bridge

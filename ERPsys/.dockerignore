@@ -1,0 +1,17 @@
+.git
+.github
+.next
+.backups
+node_modules
+tests
+docs
+*.md
+!README.md
+.env
+.env.*
+!.env.example
+Start-ERPsys.*
+docker-compose.yml
+tsconfig.tsbuildinfo
+prombt*
+prompt*

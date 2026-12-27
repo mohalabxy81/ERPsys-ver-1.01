@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: erpsys_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: erpsys
+      POSTGRES_PASSWORD: erpsys_password
+      POSTGRES_DB: erpsys_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - erpsys_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erpsys -d erpsys_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  adminer:
+    image: adminer:4
+    container_name: erpsys_adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  erpsys_pgdata:

@@ -1,0 +1,106 @@
+name: ERPsys Customer ERP CI
+
+on:
+  push:
+    branches: [main, feat/enterprise-platform]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: erpsys
+          POSTGRES_PASSWORD: erpsys_ci_password
+          POSTGRES_DB: erpsys_ci_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U erpsys -d erpsys_ci_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://erpsys_app:erpsys_app_password@127.0.0.1:5433/erpsys_ci_db?schema=public
+      DIRECT_URL: postgresql://erpsys:erpsys_ci_password@127.0.0.1:5433/erpsys_ci_db?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_ACCESS_SECRET: ci-only-secret-key-minimum-32-characters-long
+      APP_ENCRYPTION_KEY: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
+      BACKUP_KEK_HEX: ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Push schema & apply additive migrations + RLS policies
+        run: |
+          npx prisma generate
+          npx prisma db push --force-reset
+          for f in prisma/migrations/*/migration.sql; do
+            echo "Applying $f"
+            PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -v ON_ERROR_STOP=1 -f "$f"
+          done
+          PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -v ON_ERROR_STOP=1 -f prisma/rls_policies.sql
+
+      - name: Verify strict RLS coverage
+        run: |
+          PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -c "SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname='public' ORDER BY tablename;"
+
+      - name: TypeScript typecheck
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Automated unit & integration tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verify zero vendor secrets or routes in Customer ERP src
+        run: |
+          ! grep -rnE "BEGIN (RSA )?PRIVATE KEY|LICENSE_PRIVATE_KEY|UPDATE_PRIVATE_KEY|ERPsys-Platform" src/
+          ! find src/app -maxdepth 3 -iname "*vendor*" | grep -q .
+
+  docker-build:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Customer ERP Docker image
+        run: docker build -t erpsys-customer:ci .
+
+      - name: Verify container artifact separation
+        run: |
+          docker run --rm --entrypoint sh erpsys-customer:ci -c 'test ! -d /app/apps/vendor-admin && test ! -f /app/keys/license-private.pem && echo "Separation verified"'

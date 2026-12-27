@@ -1,0 +1,78 @@
+name: ERPsys Vendor Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: vendor_platform
+          POSTGRES_PASSWORD: vendor_ci_password
+          POSTGRES_DB: erpsys_platform_ci_db
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U vendor_platform -d erpsys_platform_ci_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      VENDOR_DATABASE_URL: postgresql://vendor_platform:vendor_ci_password@127.0.0.1:5434/erpsys_platform_ci_db
+      REDIS_URL: redis://127.0.0.1:6379
+      VENDOR_JWT_SECRET: ci-only-vendor-jwt-secret-minimum-32-chars!!
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply Vendor Platform PostgreSQL schema
+        run: |
+          PGPASSWORD=vendor_ci_password psql -h 127.0.0.1 -p 5434 -U vendor_platform -d erpsys_platform_ci_db -v ON_ERROR_STOP=1 -f prisma/migrations/20261226_init_vendor_platform/migration.sql
+
+      - name: Run platform tests
+        run: npm test
+
+      - name: Scan repository for committed private keys
+        run: |
+          ! grep -rnE "BEGIN (RSA )?PRIVATE KEY" apps/ packages/ scripts/ prisma/ infrastructure/
+
+  docker-build:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Vendor Platform Docker image
+        run: docker build -t erpsys-vendor-platform:ci .
+      - name: Verify Vendor image contains zero customer ERP routes
+        run: |
+          docker run --rm --entrypoint sh erpsys-vendor-platform:ci -c 'test ! -d /app/src/app/projects && echo "Vendor isolation verified"'

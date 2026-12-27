@@ -1,0 +1,82 @@
+# Customer Self-Hosted ERPsys Stack (Contains ZERO Vendor Admin code or private keys)
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_DB: erpsys_db
+      POSTGRES_USER: erpsys
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set strong POSTGRES_PASSWORD}
+    volumes:
+      - erpsys_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erpsys -d erpsys_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.5"
+    networks: [customer_net]
+
+  erpsys-app:
+    build:
+      context: ../../../ERPsys
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      DEPLOYMENT_MODE: SELF_HOSTED
+      DATABASE_URL: postgresql://erpsys_app:${ERPSYS_APP_DB_PASSWORD:?Set app role password}@postgres:5432/erpsys_db
+      DIRECT_URL: postgresql://erpsys:${POSTGRES_PASSWORD}@postgres:5432/erpsys_db
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set >=32 char JWT_ACCESS_SECRET}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set 64-hex AES-256 key}
+      BACKUP_KEK_HEX: ${BACKUP_KEK_HEX:?Set 64-hex customer-controlled KEK}
+      BACKUP_STORAGE_DIR: /var/erpsys/backups
+      ATTACHMENTS_STORAGE_DIR: /var/erpsys/attachments
+      UPDATE_STATE_DIR: /var/erpsys/updates
+      BACKUP_OBJECT_STORE_URL: ${BACKUP_OBJECT_STORE_URL:-}
+      BACKUP_OBJECT_STORE_BUCKET: ${BACKUP_OBJECT_STORE_BUCKET:-}
+      BACKUP_OBJECT_STORE_ACCESS_KEY: ${BACKUP_OBJECT_STORE_ACCESS_KEY:-}
+      BACKUP_OBJECT_STORE_SECRET_KEY: ${BACKUP_OBJECT_STORE_SECRET_KEY:-}
+      CLAMAV_HOST: ${CLAMAV_HOST:-}
+      LICENSE_PUBLIC_KEY: ${LICENSE_PUBLIC_KEY:?Set vendor Ed25519 PUBLIC key only}
+      UPDATE_PUBLIC_KEY: ${UPDATE_PUBLIC_KEY:?Set vendor Ed25519 PUBLIC key only}
+      LICENSE_ENFORCEMENT: ${LICENSE_ENFORCEMENT:-advisory}
+      LICENSING_API_URL: ${LICENSING_API_URL:-}
+      UPDATE_SERVICE_URL: ${UPDATE_SERVICE_URL:-}
+    volumes:
+      # Mount an external host/NAS/SAN path outside the ERP server OS disk in production!
+      - ${EXTERNAL_BACKUP_MOUNT:-erpsys_backups}:/var/erpsys/backups
+      - ${EXTERNAL_ATTACHMENTS_MOUNT:-erpsys_attachments}:/var/erpsys/attachments
+      - erpsys_updates:/var/erpsys/updates
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+          cpus: "1.5"
+    networks: [customer_net]
+
+volumes:
+  erpsys_pg_data:
+  erpsys_backups:
+  erpsys_attachments:
+  erpsys_updates:
+
+networks:
+  customer_net:
+    driver: bridge
