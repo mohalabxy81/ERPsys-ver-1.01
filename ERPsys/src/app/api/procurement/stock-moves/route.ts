@@ -7,19 +7,29 @@ import { toDecimal } from "@/lib/math/calculations";
 import { recordAuditLog } from "@/lib/audit";
 import Decimal from "decimal.js";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
 const VALID_MOVE_TYPES = new Set(["IN", "OUT"]);
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("inventory:read");
-    const moves = await withTenant(tenantId, (tx) =>
+    const pagination = parsePaginationParams(req.nextUrl.searchParams, {
+      defaultLimit: 50,
+      maxLimit: 100,
+    });
+    const rows = await withTenant(tenantId, (tx) =>
       tx.stockMove.findMany({
-        orderBy: { moveDate: "desc" },
-        take: 50,
+        orderBy: [{ moveDate: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
       })
     );
-    return NextResponse.json(moves);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(
       error,
@@ -66,13 +76,18 @@ export async function POST(req: NextRequest) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
 
       if (normalizedMoveType === "OUT") {
-        const existing = await tx.stockMove.findMany({
+        const grouped = await tx.stockMove.groupBy({
+          by: ["moveType"],
           where: { projectId, costCode: normalizedCostCode },
+          _sum: { qty: true },
         });
-        const currentBalance = existing.reduce((sum, m) => {
-          const q = toDecimal(m.qty.toString());
-          return m.moveType === "IN" ? sum.plus(q) : sum.minus(q);
-        }, new Decimal(0));
+        const inSum = toDecimal(
+          grouped.find((g) => g.moveType === "IN")?._sum.qty?.toString() ?? "0"
+        );
+        const outSum = toDecimal(
+          grouped.find((g) => g.moveType === "OUT")?._sum.qty?.toString() ?? "0"
+        );
+        const currentBalance = inSum.minus(outSum);
 
         assertNonNegativeStock(currentBalance.toString(), qtyNum);
       }

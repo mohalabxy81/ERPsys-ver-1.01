@@ -1,55 +1,71 @@
 import { Suspense } from "react";
+import { ModulePageSkeleton } from "@/components/ui/skeletons";
 import { connection } from "next/server";
-import Decimal from "decimal.js";
 import { Download, Landmark, TrendingDown, TrendingUp, Wallet, History } from "lucide-react";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
+import { checkPagePermission } from "@/lib/auth/rbac";
+import { AccessDeniedView } from "@/components/ui/access-denied";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { toDecimal, roundMoney } from "@/lib/math/calculations";
 
 async function FinanceContent() {
   await connection();
-  const { tenantId } = await requirePageSession();
+  const session = await requirePageSession();
+  const { tenantId } = session;
+  if (!(await checkPagePermission(session, "finance:read"))) {
+    return (
+      <AccessDeniedView
+        pageTitle="المالية والتدفق النقدي"
+        requiredPermission="finance:read"
+      />
+    );
+  }
 
-  const { ledger, cashflows, auditLogs } = await withTenant(tenantId, async (tx) => {
-    const [ledger, cashflows, auditLogs] = await Promise.all([
-      tx.costLedger.findMany({
-        orderBy: { entryDate: "desc" },
-        include: { project: { select: { code: true, name: true } } },
-        take: 100,
-      }),
-      tx.cashflow.findMany({
-        orderBy: { flowDate: "desc" },
-        include: { project: { select: { code: true, name: true } } },
-        take: 100,
-      }),
-      tx.auditLog.findMany({
-        orderBy: { createdAt: "desc" },
-        take: 30,
-        include: { user: { select: { fullName: true, email: true } } },
-      }),
-    ]);
-    return { ledger, cashflows, auditLogs };
+  const {
+    ledger,
+    ledgerTotalCount,
+    cashflows,
+    auditLogs,
+    costAgg,
+    cashflowGroups,
+  } = await withTenant(tenantId, async (tx) => {
+    const [ledger, ledgerTotalCount, cashflows, auditLogs, costAgg, cashflowGroups] =
+      await Promise.all([
+        tx.costLedger.findMany({
+          orderBy: [{ entryDate: "desc" }, { id: "desc" }],
+          include: { project: { select: { code: true, name: true } } },
+          take: 100,
+        }),
+        tx.costLedger.count(),
+        tx.cashflow.findMany({
+          orderBy: [{ flowDate: "desc" }, { id: "desc" }],
+          include: { project: { select: { code: true, name: true } } },
+          take: 100,
+        }),
+        tx.auditLog.findMany({
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 30,
+          include: { user: { select: { fullName: true, email: true } } },
+        }),
+        tx.costLedger.aggregate({
+          _sum: { amount: true },
+        }),
+        tx.cashflow.groupBy({
+          by: ["direction"],
+          _sum: { plannedAmount: true, actualAmount: true },
+        }),
+      ]);
+    return { ledger, ledgerTotalCount, cashflows, auditLogs, costAgg, cashflowGroups };
   });
 
-  const totalCostDec = ledger.reduce(
-    (sum, l) => sum.plus(toDecimal(l.amount.toString())),
-    new Decimal(0)
-  );
-  const plannedOutDec = cashflows
-    .filter((c) => c.direction === "OUT")
-    .reduce((sum, c) => sum.plus(toDecimal(c.plannedAmount.toString())), new Decimal(0));
-  const actualOutDec = cashflows
-    .filter((c) => c.direction === "OUT")
-    .reduce((sum, c) => sum.plus(toDecimal(c.actualAmount.toString())), new Decimal(0));
-  const actualInDec = cashflows
-    .filter((c) => c.direction === "IN")
-    .reduce((sum, c) => sum.plus(toDecimal(c.actualAmount.toString())), new Decimal(0));
+  const outGroup = cashflowGroups.find((g) => g.direction === "OUT");
+  const inGroup = cashflowGroups.find((g) => g.direction === "IN");
 
-  const totalCost = roundMoney(totalCostDec);
-  const plannedOut = roundMoney(plannedOutDec);
-  const actualOut = roundMoney(actualOutDec);
-  const actualIn = roundMoney(actualInDec);
+  const totalCost = roundMoney(toDecimal(costAgg._sum.amount?.toString() ?? "0"));
+  const plannedOut = roundMoney(toDecimal(outGroup?._sum.plannedAmount?.toString() ?? "0"));
+  const actualOut = roundMoney(toDecimal(outGroup?._sum.actualAmount?.toString() ?? "0"));
+  const actualIn = roundMoney(toDecimal(inGroup?._sum.actualAmount?.toString() ?? "0"));
 
   return (
     <div className="space-y-6">
@@ -82,7 +98,7 @@ async function FinanceContent() {
             {formatCurrency(totalCost)}
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            {ledger.length} قيد تكلفة مسجل
+            {ledgerTotalCount} قيد تكلفة مسجل
           </div>
         </div>
 
@@ -121,7 +137,7 @@ async function FinanceContent() {
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="p-4 border-b border-slate-100">
           <h2 className="font-bold text-slate-900 text-sm">
-            دفتر التكاليف (Cost Ledger) — آخر {ledger.length} قيد
+            دفتر التكاليف (Cost Ledger) — عرض {ledger.length} من {ledgerTotalCount} قيد
           </h2>
         </div>
         <div className="overflow-x-auto">
@@ -275,11 +291,7 @@ async function FinanceContent() {
 export default function FinancePage() {
   return (
     <Suspense
-      fallback={
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          جاري تحميل البيانات المالية وسجل التدقيق...
-        </div>
-      }
+      fallback={<ModulePageSkeleton kpiCount={4} tableCols={5} tableRows={7} />}
     >
       <FinanceContent />
     </Suspense>

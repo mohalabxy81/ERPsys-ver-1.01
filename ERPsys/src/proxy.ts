@@ -56,7 +56,10 @@ export async function proxy(req: NextRequest) {
   const res = NextResponse.next();
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("X-RateLimit-Backend", limit.backend);
-  if (pathname !== "/api/health") {
+  const isAttachmentDownload =
+    req.method === "GET" &&
+    /^\/api\/field\/documents\/[^/]+\/attachments\/[^/]+\/download$/.test(pathname);
+  if (pathname !== "/api/health" && !isAttachmentDownload) {
     res.headers.set("Cache-Control", "no-store, private");
   }
   return res;

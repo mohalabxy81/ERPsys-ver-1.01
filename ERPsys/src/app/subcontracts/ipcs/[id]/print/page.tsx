@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import Decimal from "decimal.js";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
+import { checkPagePermission } from "@/lib/auth/rbac";
+import { AccessDeniedView } from "@/components/ui/access-denied";
 import { buildZatcaTlvQr, decodeZatcaTlvQr } from "@/lib/zatca/tlv";
 import { toDecimal, roundMoney } from "@/lib/math/calculations";
 import {
@@ -20,7 +22,16 @@ async function PrintableIpcContent({
 }) {
   await connection();
   const { id } = await params;
-  const { tenantId } = await requirePageSession();
+  const session = await requirePageSession();
+  const { tenantId } = session;
+  if (!(await checkPagePermission(session, "commercial:read"))) {
+    return (
+      <AccessDeniedView
+        pageTitle="طباعة المستخلص (IPC)"
+        requiredPermission="commercial:read"
+      />
+    );
+  }
 
   const data = await withTenant(tenantId, async (tx) => {
     const [ipc, tenant] = await Promise.all([

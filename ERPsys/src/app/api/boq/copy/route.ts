@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import { withTenant } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
@@ -31,40 +32,64 @@ export async function POST(req: NextRequest) {
       });
 
       const idMap = new Map<string, string>();
-      const roots = sourceItems.filter((i) => !i.parentId);
-      const children = sourceItems.filter((i) => Boolean(i.parentId));
+      for (const item of sourceItems) {
+        idMap.set(item.id, randomUUID());
+      }
+
+      const toInsertData = (item: (typeof sourceItems)[number], resolveParent: boolean) => ({
+        id: idMap.get(item.id)!,
+        tenantId,
+        projectId: targetProjectId,
+        parentId:
+          resolveParent && item.parentId ? idMap.get(item.parentId) ?? null : null,
+        isGroup: item.isGroup,
+        itemNo: item.itemNo,
+        measurementStandard: item.measurementStandard,
+        description: item.description,
+        descriptionEn: item.descriptionEn,
+        unit: item.unit,
+        qty: item.qty,
+        unitRate: item.unitRate,
+        discountPct: item.discountPct,
+        vatRate: item.vatRate,
+        totalAmount: item.totalAmount,
+        costCode: item.costCode,
+        locationZone: item.locationZone,
+        notes: item.notes,
+        sourceType: "COPIED_PROJECT",
+        sourceRef: sourceProjectId,
+        status: "DRAFT",
+        revisionNo: 1,
+        createdBy: userId,
+        updatedBy: userId,
+      });
+
+      // Insert in topological waves (roots -> children -> deeper levels) with batched createMany
+      const inserted = new Set<string>();
+      let remaining = sourceItems;
       let count = 0;
 
-      for (const item of [...roots, ...children]) {
-        const created = await tx.boqItem.create({
-          data: {
-            tenantId,
-            projectId: targetProjectId,
-            parentId: item.parentId ? idMap.get(item.parentId) ?? null : null,
-            isGroup: item.isGroup,
-            itemNo: item.itemNo,
-            measurementStandard: item.measurementStandard,
-            description: item.description,
-            descriptionEn: item.descriptionEn,
-            unit: item.unit,
-            qty: item.qty,
-            unitRate: item.unitRate,
-            discountPct: item.discountPct,
-            vatRate: item.vatRate,
-            totalAmount: item.totalAmount,
-            costCode: item.costCode,
-            locationZone: item.locationZone,
-            notes: item.notes,
-            sourceType: "COPIED_PROJECT",
-            sourceRef: sourceProjectId,
-            status: "DRAFT",
-            revisionNo: 1,
-            createdBy: userId,
-            updatedBy: userId,
-          },
+      while (remaining.length > 0) {
+        const wave = remaining.filter(
+          (item) =>
+            !item.parentId ||
+            !idMap.has(item.parentId) ||
+            inserted.has(item.parentId)
+        );
+        if (wave.length === 0) {
+          // Guard against cyclic/orphaned parent references
+          await tx.boqItem.createMany({
+            data: remaining.map((item) => toInsertData(item, false)),
+          });
+          count += remaining.length;
+          break;
+        }
+        await tx.boqItem.createMany({
+          data: wave.map((item) => toInsertData(item, true)),
         });
-        idMap.set(item.id, created.id);
-        count++;
+        for (const item of wave) inserted.add(item.id);
+        count += wave.length;
+        remaining = remaining.filter((item) => !inserted.has(item.id));
       }
 
       await recordAuditLog(tx, {

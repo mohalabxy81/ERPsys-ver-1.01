@@ -1,7 +1,10 @@
 import { Suspense } from "react";
+import { ModulePageSkeleton } from "@/components/ui/skeletons";
 import { connection } from "next/server";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
+import { checkPagePermission } from "@/lib/auth/rbac";
+import { AccessDeniedView } from "@/components/ui/access-denied";
 import { formatCurrency, SUPPLIER_TYPE_MAP } from "@/lib/format";
 import { NewSupplierForm } from "@/components/NewSupplierForm";
 import { NewWorkRateForm } from "@/components/NewWorkRateForm";
@@ -9,7 +12,16 @@ import { EditModalButton } from "@/components/EditModalButton";
 
 async function SuppliersTable() {
   await connection();
-  const { tenantId } = await requirePageSession();
+  const session = await requirePageSession();
+  const { tenantId } = session;
+  if (!(await checkPagePermission(session, "parties:read"))) {
+    return (
+      <AccessDeniedView
+        pageTitle="الموردون والمقاولون"
+        requiredPermission="parties:read"
+      />
+    );
+  }
 
   const { suppliers, workRates } = await withTenant(tenantId, async (tx) => {
     const [suppliers, workRates] = await Promise.all([
@@ -222,11 +234,7 @@ async function SuppliersTable() {
 export default function SuppliersPage() {
   return (
     <Suspense
-      fallback={
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          جاري تحميل قائمة الموردين والمقاولين...
-        </div>
-      }
+      fallback={<ModulePageSkeleton kpiCount={3} tableCols={5} tableRows={6} />}
     >
       <SuppliersTable />
     </Suspense>

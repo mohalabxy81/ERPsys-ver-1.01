@@ -56,7 +56,10 @@ jobs:
 
       - name: Apply Vendor Platform PostgreSQL schema
         run: |
-          PGPASSWORD=vendor_ci_password psql -h 127.0.0.1 -p 5434 -U vendor_platform -d erpsys_platform_ci_db -v ON_ERROR_STOP=1 -f prisma/migrations/20261226_init_vendor_platform/migration.sql
+          for f in prisma/migrations/*/migration.sql; do
+            echo "Applying $f"
+            PGPASSWORD=vendor_ci_password psql -h 127.0.0.1 -p 5434 -U vendor_platform -d erpsys_platform_ci_db -v ON_ERROR_STOP=1 -f "$f"
+          done
 
       - name: Run platform tests
         run: npm test

@@ -3,6 +3,8 @@ import { connection } from "next/server";
 import { notFound } from "next/navigation";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
+import { checkPagePermission } from "@/lib/auth/rbac";
+import { AccessDeniedView } from "@/components/ui/access-denied";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { PrintToolbar } from "@/components/PrintToolbar";
 
@@ -13,7 +15,16 @@ async function PrintableApInvoiceContent({
 }) {
   await connection();
   const { id } = await params;
-  const { tenantId } = await requirePageSession();
+  const session = await requirePageSession();
+  const { tenantId } = session;
+  if (!(await checkPagePermission(session, "procurement:read"))) {
+    return (
+      <AccessDeniedView
+        pageTitle="طباعة فاتورة المورد"
+        requiredPermission="procurement:read"
+      />
+    );
+  }
 
   const data = await withTenant(tenantId, async (tx) => {
     const [invoice, tenant] = await Promise.all([

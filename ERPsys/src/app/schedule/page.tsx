@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { ModulePageSkeleton } from "@/components/ui/skeletons";
 import { connection } from "next/server";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
@@ -41,11 +42,7 @@ export default function SchedulePage({
 }) {
   return (
     <Suspense
-      fallback={
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          جاري تحميل الجدول الزمني ومخطط جانت...
-        </div>
-      }
+      fallback={<ModulePageSkeleton kpiCount={4} tableCols={6} tableRows={6} />}
     >
       <ScheduleContent searchParams={searchParams} />
     </Suspense>

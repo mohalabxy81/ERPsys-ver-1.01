@@ -1,0 +1,20 @@
+-- Additive Non-Destructive Foreign Key Index Migration for erpsys_platform_db
+CREATE INDEX IF NOT EXISTS "VendorRolePermission_permissionId_idx" ON "VendorRolePermission"("permissionId");
+CREATE INDEX IF NOT EXISTS "VendorUser_roleId_idx" ON "VendorUser"("roleId");
+CREATE INDEX IF NOT EXISTS "Subscription_customerId_idx" ON "Subscription"("customerId");
+CREATE INDEX IF NOT EXISTS "Subscription_planId_idx" ON "Subscription"("planId");
+CREATE INDEX IF NOT EXISTS "License_customerId_idx" ON "License"("customerId");
+CREATE INDEX IF NOT EXISTS "License_subscriptionId_idx" ON "License"("subscriptionId");
+CREATE INDEX IF NOT EXISTS "ServerRegistration_customerId_idx" ON "ServerRegistration"("customerId");
+CREATE INDEX IF NOT EXISTS "LicenseActivation_serverId_idx" ON "LicenseActivation"("serverId");
+CREATE INDEX IF NOT EXISTS "LicenseRecoveryRequest_customerId_idx" ON "LicenseRecoveryRequest"("customerId");
+CREATE INDEX IF NOT EXISTS "LicenseRecoveryRequest_licenseId_idx" ON "LicenseRecoveryRequest"("licenseId");
+CREATE INDEX IF NOT EXISTS "MigrationRequest_customerId_idx" ON "MigrationRequest"("customerId");
+CREATE INDEX IF NOT EXISTS "MigrationApproval_migrationRequestId_idx" ON "MigrationApproval"("migrationRequestId");
+CREATE INDEX IF NOT EXISTS "UpdatePackage_releaseId_idx" ON "UpdatePackage"("releaseId");
+CREATE INDEX IF NOT EXISTS "UpdateInstallation_releaseId_idx" ON "UpdateInstallation"("releaseId");
+CREATE INDEX IF NOT EXISTS "BillingInvoice_customerId_idx" ON "BillingInvoice"("customerId");
+CREATE INDEX IF NOT EXISTS "BillingInvoice_subscriptionId_idx" ON "BillingInvoice"("subscriptionId");
+CREATE INDEX IF NOT EXISTS "PaymentRecord_invoiceId_idx" ON "PaymentRecord"("invoiceId");
+CREATE INDEX IF NOT EXISTS "VendorSupportTicket_customerId_idx" ON "VendorSupportTicket"("customerId");
+CREATE INDEX IF NOT EXISTS "PlatformAuditLog_vendorUserId_idx" ON "PlatformAuditLog"("vendorUserId");

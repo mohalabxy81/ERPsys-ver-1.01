@@ -4,17 +4,25 @@ import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
 import { recordAuditLog } from "@/lib/audit";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("projects:read");
-    const rfis = await withTenant(tenantId, (tx) =>
+    const pagination = parsePaginationParams(req.nextUrl.searchParams);
+    const rows = await withTenant(tenantId, (tx) =>
       tx.rfi.findMany({
-        orderBy: { dueDate: "asc" },
+        orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+        ...buildCursorArgs(pagination),
         include: { project: { select: { code: true, name: true } } },
       })
     );
-    return NextResponse.json(rfis);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(error, "تعذر جلب طلبات الاستفسار (RFI)", "GET /api/field/rfis error");
   }

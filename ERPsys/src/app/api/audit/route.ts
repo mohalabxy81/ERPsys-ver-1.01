@@ -2,26 +2,34 @@ import { NextRequest, NextResponse } from "next/server";
 import { withTenant } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
 export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("audit:read");
     const entity = req.nextUrl.searchParams.get("entity") ?? undefined;
-    const limitParam = Number(req.nextUrl.searchParams.get("limit") ?? 50);
-    const take = Math.min(Math.max(1, Number.isFinite(limitParam) ? limitParam : 50), 200);
+    const pagination = parsePaginationParams(req.nextUrl.searchParams, {
+      defaultLimit: 50,
+      maxLimit: 100,
+    });
 
-    const logs = await withTenant(tenantId, (tx) =>
+    const rows = await withTenant(tenantId, (tx) =>
       tx.auditLog.findMany({
         where: entity ? { entity } : undefined,
-        orderBy: { createdAt: "desc" },
-        take,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
         include: {
           user: { select: { fullName: true, email: true } },
         },
       })
     );
 
-    return NextResponse.json(logs);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(
       error,

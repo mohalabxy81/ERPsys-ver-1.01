@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withTenant } from "@/lib/prisma";
 import { getSessionContext } from "@/lib/tenant";
+import { getRolePermissionSet } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
 
 export interface GlobalSearchItem {
@@ -14,10 +15,30 @@ export interface GlobalSearchItem {
 
 export async function GET(req: NextRequest) {
   try {
-    const { tenantId } = await getSessionContext();
+    const { tenantId, roleId } = await getSessionContext();
     const q = (req.nextUrl.searchParams.get("q") ?? "").trim();
 
     if (q.length < 2) {
+      return NextResponse.json({ query: q, results: [] });
+    }
+
+    // Load role permissions in ONE query so each entity search is strictly RBAC-gated.
+    const perms = await getRolePermissionSet(tenantId, roleId);
+    const canProjects = perms.has("projects:read");
+    const canBoq = perms.has("boq:read");
+    const canProcurement = perms.has("procurement:read");
+    const canInventory = perms.has("inventory:read");
+    const canParties = perms.has("parties:read");
+    const canCommercial = perms.has("commercial:read");
+
+    if (
+      !canProjects &&
+      !canBoq &&
+      !canProcurement &&
+      !canInventory &&
+      !canParties &&
+      !canCommercial
+    ) {
       return NextResponse.json({ query: q, results: [] });
     }
 
@@ -38,166 +59,194 @@ export async function GET(req: NextRequest) {
         contracts,
         ipcs,
       ] = await Promise.all([
-        tx.project.findMany({
-          where: {
-            deletedAt: null,
-            OR: [
-              { code: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-              { location: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: { id: true, code: true, name: true, location: true },
-        }),
-        tx.boqItem.findMany({
-          where: {
-            deletedAt: null,
-            OR: [
-              { itemNo: { contains: q, mode: "insensitive" } },
-              { description: { contains: q, mode: "insensitive" } },
-              { costCode: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: {
-            id: true,
-            projectId: true,
-            itemNo: true,
-            description: true,
-            costCode: true,
-            unit: true,
-            unitRate: true,
-          },
-        }),
-        tx.commercialProduct.findMany({
-          where: {
-            OR: [
-              { name: { contains: q, mode: "insensitive" } },
-              { nameEn: { contains: q, mode: "insensitive" } },
-              { manufacturerSku: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 6,
-          include: { brand: { select: { name: true } }, spec: { select: { name: true } } },
-        }),
-        tx.materialSpec.findMany({
-          where: {
-            OR: [
-              { code: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-              { nameEn: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: { id: true, code: true, name: true, baseUnit: true },
-        }),
-        tx.materialCategory.findMany({
-          where: {
-            OR: [
-              { code: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-              { gs1GpcCode: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: { id: true, code: true, name: true },
-        }),
-        tx.brand.findMany({
-          where: {
-            OR: [
-              { code: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-              { manufacturer: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 4,
-          select: { id: true, code: true, name: true, manufacturer: true },
-        }),
-        tx.material.findMany({
-          where: {
-            OR: [
-              { sku: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-              { category: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 6,
-          select: { id: true, sku: true, name: true, category: true, stockQty: true, unit: true },
-        }),
-        tx.party.findMany({
-          where: {
-            deletedAt: null,
-            OR: [
-              { code: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-              { tradeName: { contains: q, mode: "insensitive" } },
-              { specialty: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: { id: true, code: true, name: true, type: true, specialty: true },
-        }),
-        tx.contractorWorkRate.findMany({
-          where: {
-            OR: [
-              { rateCode: { contains: q, mode: "insensitive" } },
-              { specialty: { contains: q, mode: "insensitive" } },
-              { activityDescription: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: { id: true, rateCode: true, activityDescription: true, unit: true, unitRate: true },
-        }),
-        tx.purchaseOrder.findMany({
-          where: { poNumber: { contains: q, mode: "insensitive" } },
-          take: 4,
-          select: { id: true, poNumber: true, approvalStatus: true, totalAmount: true },
-        }),
-        tx.wbsNode.findMany({
-          where: {
-            deletedAt: null,
-            OR: [
-              { code: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 5,
-          select: { id: true, projectId: true, code: true, name: true, level: true },
-        }),
-        tx.scheduleActivity.findMany({
-          where: {
-            OR: [
-              { activityCode: { contains: q, mode: "insensitive" } },
-              { name: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 6,
-          select: {
-            id: true,
-            projectId: true,
-            activityCode: true,
-            name: true,
-            durationDays: true,
-            progressPct: true,
-          },
-        }),
-        tx.contract.findMany({
-          where: {
-            deletedAt: null,
-            OR: [
-              { contractNo: { contains: q, mode: "insensitive" } },
-              { title: { contains: q, mode: "insensitive" } },
-            ],
-          },
-          take: 4,
-          select: { id: true, contractNo: true, title: true, approvalStatus: true },
-        }),
-        tx.ipc.findMany({
-          where: { ipcNo: { contains: q, mode: "insensitive" } },
-          take: 4,
-          select: { id: true, ipcNo: true, approvalStatus: true, netAmount: true },
-        }),
+        canProjects
+          ? tx.project.findMany({
+              where: {
+                deletedAt: null,
+                OR: [
+                  { code: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                  { location: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: { id: true, code: true, name: true, location: true },
+            })
+          : Promise.resolve([]),
+        canBoq
+          ? tx.boqItem.findMany({
+              where: {
+                deletedAt: null,
+                OR: [
+                  { itemNo: { contains: q, mode: "insensitive" } },
+                  { description: { contains: q, mode: "insensitive" } },
+                  { costCode: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: {
+                id: true,
+                projectId: true,
+                itemNo: true,
+                description: true,
+                costCode: true,
+                unit: true,
+                unitRate: true,
+              },
+            })
+          : Promise.resolve([]),
+        canProcurement
+          ? tx.commercialProduct.findMany({
+              where: {
+                OR: [
+                  { name: { contains: q, mode: "insensitive" } },
+                  { nameEn: { contains: q, mode: "insensitive" } },
+                  { manufacturerSku: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 6,
+              include: { brand: { select: { name: true } }, spec: { select: { name: true } } },
+            })
+          : Promise.resolve([]),
+        canProcurement
+          ? tx.materialSpec.findMany({
+              where: {
+                OR: [
+                  { code: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                  { nameEn: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: { id: true, code: true, name: true, baseUnit: true },
+            })
+          : Promise.resolve([]),
+        canProcurement
+          ? tx.materialCategory.findMany({
+              where: {
+                OR: [
+                  { code: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                  { gs1GpcCode: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: { id: true, code: true, name: true },
+            })
+          : Promise.resolve([]),
+        canProcurement
+          ? tx.brand.findMany({
+              where: {
+                OR: [
+                  { code: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                  { manufacturer: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 4,
+              select: { id: true, code: true, name: true, manufacturer: true },
+            })
+          : Promise.resolve([]),
+        canInventory
+          ? tx.material.findMany({
+              where: {
+                OR: [
+                  { sku: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                  { category: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 6,
+              select: { id: true, sku: true, name: true, category: true, stockQty: true, unit: true },
+            })
+          : Promise.resolve([]),
+        canParties
+          ? tx.party.findMany({
+              where: {
+                deletedAt: null,
+                OR: [
+                  { code: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                  { tradeName: { contains: q, mode: "insensitive" } },
+                  { specialty: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: { id: true, code: true, name: true, type: true, specialty: true },
+            })
+          : Promise.resolve([]),
+        canParties
+          ? tx.contractorWorkRate.findMany({
+              where: {
+                OR: [
+                  { rateCode: { contains: q, mode: "insensitive" } },
+                  { specialty: { contains: q, mode: "insensitive" } },
+                  { activityDescription: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: { id: true, rateCode: true, activityDescription: true, unit: true, unitRate: true },
+            })
+          : Promise.resolve([]),
+        canProcurement
+          ? tx.purchaseOrder.findMany({
+              where: { poNumber: { contains: q, mode: "insensitive" } },
+              take: 4,
+              select: { id: true, poNumber: true, approvalStatus: true, totalAmount: true },
+            })
+          : Promise.resolve([]),
+        canProjects
+          ? tx.wbsNode.findMany({
+              where: {
+                deletedAt: null,
+                OR: [
+                  { code: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 5,
+              select: { id: true, projectId: true, code: true, name: true, level: true },
+            })
+          : Promise.resolve([]),
+        canProjects
+          ? tx.scheduleActivity.findMany({
+              where: {
+                OR: [
+                  { activityCode: { contains: q, mode: "insensitive" } },
+                  { name: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 6,
+              select: {
+                id: true,
+                projectId: true,
+                activityCode: true,
+                name: true,
+                durationDays: true,
+                progressPct: true,
+              },
+            })
+          : Promise.resolve([]),
+        canCommercial
+          ? tx.contract.findMany({
+              where: {
+                deletedAt: null,
+                OR: [
+                  { contractNo: { contains: q, mode: "insensitive" } },
+                  { title: { contains: q, mode: "insensitive" } },
+                ],
+              },
+              take: 4,
+              select: { id: true, contractNo: true, title: true, approvalStatus: true },
+            })
+          : Promise.resolve([]),
+        canCommercial
+          ? tx.ipc.findMany({
+              where: { ipcNo: { contains: q, mode: "insensitive" } },
+              take: 4,
+              select: { id: true, ipcNo: true, approvalStatus: true, netAmount: true },
+            })
+          : Promise.resolve([]),
       ]);
 
       const items: GlobalSearchItem[] = [];

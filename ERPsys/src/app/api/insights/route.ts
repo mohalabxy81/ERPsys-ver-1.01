@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
-import Decimal from "decimal.js";
 import { withTenant } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
-import { toDecimal } from "@/lib/math/calculations";
 import type { CpmDependency } from "@/lib/math/cpm";
 import { computeSmartInsights } from "@/lib/insights/engine";
 
@@ -24,17 +22,20 @@ export async function GET() {
     const { tenantId } = await requirePermission("projects:read");
 
     const response = await withTenant(tenantId, async (tx) => {
-      const [projects, materials, ncrs, rfis, pendingIpcs, pendingVos] =
+      const [projects, actualCostGroups, materials, ncrs, rfis, pendingIpcs, pendingVos] =
         await Promise.all([
           tx.project.findMany({
             where: { deletedAt: null },
-            orderBy: { createdAt: "desc" },
-            include: {
-              costLedger: {
-                where: { entryType: "ACTUAL" },
-                select: { amount: true },
-              },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: 100,
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              status: true,
+              contractValue: true,
               scheduleActivities: {
+                take: 500,
                 select: {
                   id: true,
                   activityCode: true,
@@ -53,18 +54,25 @@ export async function GET() {
               },
             },
           }),
-          tx.material.findMany({
-            select: {
-              id: true,
-              sku: true,
-              name: true,
-              unit: true,
-              stockQty: true,
-              minStock: true,
-            },
+          tx.costLedger.groupBy({
+            by: ["projectId"],
+            where: { entryType: "ACTUAL" },
+            _sum: { amount: true },
           }),
+          tx.$queryRaw<
+            Array<{ id: string; sku: string; name: string; unit: string; stockQty: string; minStock: string }>
+          >`
+            SELECT "id", "sku", "name", "unit", "stockQty"::text, "minStock"::text
+            FROM "Material"
+            WHERE "tenantId"::text = current_setting('app.current_tenant_id', true)
+              AND "stockQty" <= "minStock"
+            ORDER BY ("minStock" - "stockQty") DESC
+            LIMIT 100
+          `,
           tx.ncr.findMany({
             where: { status: { not: "CLOSED" } },
+            orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+            take: 100,
             select: {
               id: true,
               severity: true,
@@ -75,6 +83,8 @@ export async function GET() {
           }),
           tx.rfi.findMany({
             where: { status: { in: ["OPEN", "SUBMITTED"] } },
+            orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+            take: 100,
             select: {
               id: true,
               status: true,
@@ -85,19 +95,25 @@ export async function GET() {
           }),
           tx.ipc.findMany({
             where: { approvalStatus: { in: ["SUBMITTED", "REVIEWED"] } },
+            orderBy: [{ periodTo: "desc" }, { id: "desc" }],
+            take: 100,
             select: { id: true, ipcNo: true, netAmount: true },
           }),
           tx.variationOrder.findMany({
             where: { approvalStatus: { in: ["DRAFT", "SUBMITTED", "REVIEWED"] } },
+            orderBy: { id: "desc" },
+            take: 100,
             select: { id: true, voNumber: true, amount: true },
           }),
         ]);
 
+      const actualByProject = new Map(
+        actualCostGroups.map((g) => [g.projectId, g._sum.amount?.toString() ?? "0"])
+      );
+
       return computeSmartInsights({
         projects: projects.map((p) => {
-          const actualCost = p.costLedger
-            .reduce((s, l) => s.plus(toDecimal(l.amount.toString())), new Decimal(0))
-            .toString();
+          const actualCost = actualByProject.get(p.id) ?? "0";
           return {
             id: p.id,
             code: p.code,
@@ -123,8 +139,8 @@ export async function GET() {
           sku: m.sku,
           name: m.name,
           unit: m.unit,
-          stockQty: m.stockQty.toString(),
-          minStock: m.minStock.toString(),
+          stockQty: m.stockQty,
+          minStock: m.minStock,
         })),
         ncrs: ncrs.map((n) => ({
           id: n.id,

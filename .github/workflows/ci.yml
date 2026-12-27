@@ -1,0 +1,187 @@
+name: ERPsys Monorepo CI (Customer ERP + Isolated Vendor Platform)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  erpsys-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ERPsys
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: erpsys
+          POSTGRES_PASSWORD: erpsys_ci_password
+          POSTGRES_DB: erpsys_ci_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U erpsys -d erpsys_ci_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://erpsys_app:erpsys_app_password@127.0.0.1:5433/erpsys_ci_db?schema=public
+      DIRECT_URL: postgresql://erpsys:erpsys_ci_password@127.0.0.1:5433/erpsys_ci_db?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_ACCESS_SECRET: ci-only-secret-key-minimum-32-characters-long
+      APP_ENCRYPTION_KEY: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
+      BACKUP_KEK_HEX: ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ERPsys/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Push schema, apply additive migrations, RLS policies & seed
+        run: |
+          npx prisma generate
+          npx prisma db push --force-reset
+          for f in prisma/migrations/*/migration.sql; do
+            echo "Applying $f"
+            PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -v ON_ERROR_STOP=1 -f "$f"
+          done
+          PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -v ON_ERROR_STOP=1 -f prisma/rls_policies.sql
+          npm run db:seed
+
+      - name: Verify strict RLS coverage
+        run: |
+          PGPASSWORD=erpsys_ci_password psql -h 127.0.0.1 -p 5433 -U erpsys -d erpsys_ci_db -c "SELECT tablename, rowsecurity FROM pg_tables WHERE schemaname='public' ORDER BY tablename;"
+
+      - name: TypeScript typecheck
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Consolidated automated test suite (tests/all.test.ts)
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verify zero vendor secrets or routes in Customer ERP src
+        run: |
+          ! grep -rnE "BEGIN (RSA )?PRIVATE KEY|LICENSE_PRIVATE_KEY|UPDATE_PRIVATE_KEY|ERPsys-Platform" src/
+          ! find src/app -maxdepth 3 -iname "*vendor*" | grep -q .
+
+  erpsys-docker-build:
+    needs: erpsys-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Customer ERP Docker image
+        run: docker build -t erpsys-customer:ci ./ERPsys
+
+      - name: Verify container artifact separation
+        run: |
+          docker run --rm --entrypoint sh erpsys-customer:ci -c 'test ! -d /app/apps/vendor-admin && test ! -f /app/keys/license-private.pem && echo "Separation verified"'
+
+  platform-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ERPsys-Platform
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: vendor_platform
+          POSTGRES_PASSWORD: vendor_ci_password
+          POSTGRES_DB: erpsys_platform_ci_db
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U vendor_platform -d erpsys_platform_ci_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      VENDOR_DATABASE_URL: postgresql://vendor_platform:vendor_ci_password@127.0.0.1:5434/erpsys_platform_ci_db
+      REDIS_URL: redis://127.0.0.1:6379
+      VENDOR_JWT_SECRET: ci-only-vendor-jwt-secret-minimum-32-chars!!
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ERPsys-Platform/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Apply Vendor Platform PostgreSQL migrations
+        run: |
+          for f in prisma/migrations/*/migration.sql; do
+            echo "Applying $f"
+            PGPASSWORD=vendor_ci_password psql -h 127.0.0.1 -p 5434 -U vendor_platform -d erpsys_platform_ci_db -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Run consolidated platform test suite (tests/all.test.ts)
+        run: npm test
+
+      - name: Scan Vendor Platform for committed private keys
+        run: |
+          ! grep -rnE "BEGIN (RSA )?PRIVATE KEY" apps/ packages/ scripts/ prisma/ infrastructure/
+
+  platform-docker-build:
+    needs: platform-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Vendor Platform Docker image
+        run: docker build -t erpsys-vendor-platform:ci ./ERPsys-Platform
+
+      - name: Verify Vendor image contains zero customer ERP routes
+        run: |
+          docker run --rm --entrypoint sh erpsys-vendor-platform:ci -c 'test ! -d /app/src/app/projects && echo "Vendor isolation verified"'

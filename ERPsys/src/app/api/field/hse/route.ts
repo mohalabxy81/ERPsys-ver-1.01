@@ -4,17 +4,25 @@ import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
 import { recordAuditLog } from "@/lib/audit";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("projects:read");
-    const incidents = await withTenant(tenantId, (tx) =>
+    const pagination = parsePaginationParams(req.nextUrl.searchParams);
+    const rows = await withTenant(tenantId, (tx) =>
       tx.hseIncident.findMany({
-        orderBy: { occurredAt: "desc" },
+        orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
         include: { project: { select: { code: true, name: true } } },
       })
     );
-    return NextResponse.json(incidents);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(error, "تعذر جلب حوادث السلامة (HSE)", "GET /api/field/hse error");
   }

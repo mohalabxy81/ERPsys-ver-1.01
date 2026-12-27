@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
+import { ModulePageSkeleton } from "@/components/ui/skeletons";
 import { connection } from "next/server";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
@@ -248,11 +249,7 @@ export default function ProjectsPage() {
       </div>
 
       <Suspense
-        fallback={
-          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-            جاري تحميل المشاريع...
-          </div>
-        }
+        fallback={<ModulePageSkeleton kpiCount={4} tableCols={5} tableRows={6} />}
       >
         <ProjectsList />
       </Suspense>

@@ -4,17 +4,28 @@ import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
 import { recordAuditLog } from "@/lib/audit";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("projects:read");
+    const pagination = parsePaginationParams(req.nextUrl.searchParams, {
+      defaultLimit: 50,
+      maxLimit: 100,
+    });
     const docs = await withTenant(tenantId, (tx) =>
       tx.document.findMany({
-        orderBy: { docNumber: "asc" },
+        orderBy: [{ docNumber: "asc" }, { id: "asc" }],
+        ...buildCursorArgs(pagination),
         include: { project: { select: { code: true, name: true } } },
       })
     );
-    return NextResponse.json(docs);
+    const page = slicePaginatedRows(docs, pagination.limit);
+    return NextResponse.json(page.items, { headers: page.headers });
   } catch (error) {
     return handleApiError(error, "تعذر جلب الوثائق والمخططات (CDE)", "GET /api/field/documents error");
   }

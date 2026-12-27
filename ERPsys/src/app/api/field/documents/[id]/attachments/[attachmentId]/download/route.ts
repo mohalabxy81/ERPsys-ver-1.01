@@ -3,14 +3,17 @@ import { withTenant } from "@/lib/prisma";
 import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
 import { readVerifiedAttachmentObject } from "@/lib/documents/storage";
+import { getActiveAttachmentStorageAdapter } from "@/lib/backup/storage";
+import { buildThumbnailStorageKey } from "@/lib/documents/image-optimize";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string; attachmentId: string }> }
 ) {
   try {
     const { tenantId } = await requirePermission("projects:read");
     const { id: documentId, attachmentId } = await context.params;
+    const isThumb = req.nextUrl.searchParams.get("variant") === "thumb";
 
     const meta = await withTenant(tenantId, (tx) =>
       tx.documentAttachment.findFirst({
@@ -21,6 +24,37 @@ export async function GET(
       return NextResponse.json({ error: "المرفق غير موجود" }, { status: 404 });
     }
 
+    const etag = isThumb ? `"${meta.sha256}-thumb"` : `"${meta.sha256}"`;
+    if (req.headers.get("if-none-match") === etag) {
+      return new NextResponse(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": isThumb
+            ? "private, max-age=86400, immutable"
+            : "private, max-age=3600",
+        },
+      });
+    }
+
+    if (isThumb) {
+      const adapter = getActiveAttachmentStorageAdapter();
+      try {
+        const thumbBytes = await adapter.getObject(buildThumbnailStorageKey(meta.storageKey));
+        return new NextResponse(new Uint8Array(thumbBytes), {
+          headers: {
+            "Content-Type": "image/webp",
+            "Content-Length": String(thumbBytes.length),
+            "X-Content-Type-Options": "nosniff",
+            ETag: etag,
+            "Cache-Control": "private, max-age=86400, immutable",
+          },
+        });
+      } catch {
+        // Fall through to full verified attachment if thumbnail doesn't exist
+      }
+    }
+
     const bytes = await readVerifiedAttachmentObject(meta.storageKey, meta.sha256);
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
@@ -29,7 +63,8 @@ export async function GET(
         "Content-Length": String(bytes.length),
         "X-Content-Type-Options": "nosniff",
         "X-Attachment-SHA256": meta.sha256,
-        "Cache-Control": "no-store, private",
+        ETag: etag,
+        "Cache-Control": "private, max-age=3600",
       },
     });
   } catch (error) {

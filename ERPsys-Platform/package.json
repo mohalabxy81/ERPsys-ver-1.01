@@ -12,7 +12,7 @@
     "start:update-service": "node apps/update-service/src/server.ts",
     "start:vendor-admin": "node apps/vendor-admin/src/server.ts",
     "keygen": "node scripts/generate-keys.ts",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/all.test.ts"
   },
   "dependencies": {
     "pg": "^8.23.1"

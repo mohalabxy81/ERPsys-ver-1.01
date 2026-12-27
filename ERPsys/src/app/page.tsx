@@ -21,7 +21,6 @@ import {
   Clock,
   CalendarClock,
 } from "lucide-react";
-import Decimal from "decimal.js";
 import { toDecimal, roundMoney } from "@/lib/math/calculations";
 import {
   Card,
@@ -33,6 +32,7 @@ import {
   EmptyState,
 } from "@/components/ui/primitives";
 import { SmartInsightsPanel } from "@/components/SmartInsightsPanel";
+import { DashboardSkeleton } from "@/components/ui/skeletons";
 
 async function DashboardContent() {
   await connection();
@@ -40,13 +40,17 @@ async function DashboardContent() {
 
   const {
     projects,
-    suppliers,
+    projectCount,
+    activeProjectsCount,
+    projectBudgetAgg,
+    suppliersAgg,
+    lowStockMaterials,
+    lowStockCount,
     purchaseOrders,
     totalPoCount,
     openPoCount,
-    materials,
     ipcs,
-    actualCosts,
+    actualCostAgg,
     openNcrCount,
     openRfiCount,
     pendingIpcCount,
@@ -56,13 +60,17 @@ async function DashboardContent() {
   } = await withTenant(tenantId, async (tx) => {
     const [
       projects,
-      suppliers,
+      projectCount,
+      activeProjectsCount,
+      projectBudgetAgg,
+      suppliersAgg,
+      lowStockMaterials,
+      lowStockCountRows,
       purchaseOrders,
       totalPoCount,
       openPoCount,
-      materials,
       ipcs,
-      actualCosts,
+      actualCostAgg,
       openNcrCount,
       openRfiCount,
       pendingIpcCount,
@@ -72,8 +80,16 @@ async function DashboardContent() {
     ] = await Promise.all([
       tx.project.findMany({
         where: { deletedAt: null },
-        orderBy: { createdAt: "desc" },
-        include: {
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 10,
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          status: true,
+          location: true,
+          contractValue: true,
+          progress: true,
           client: { select: { name: true } },
           _count: {
             select: {
@@ -85,16 +101,45 @@ async function DashboardContent() {
           },
         },
       }),
-      tx.party.findMany({
+      tx.project.count({ where: { deletedAt: null } }),
+      tx.project.count({ where: { deletedAt: null, status: "ACTIVE" } }),
+      tx.project.aggregate({
+        where: { deletedAt: null },
+        _sum: { contractValue: true },
+      }),
+      tx.party.aggregate({
         where: {
           deletedAt: null,
           type: { in: ["MATERIAL_SUPPLIER", "SUBCONTRACTOR", "EQUIPMENT_RENTAL"] },
         },
+        _sum: { balance: true },
+        _count: { _all: true },
       }),
+      tx.$queryRaw<
+        Array<{ id: string; name: string; category: string; unit: string; stockQty: string; minStock: string }>
+      >`
+        SELECT "id", "name", "category", "unit", "stockQty"::text, "minStock"::text
+        FROM "Material"
+        WHERE "tenantId"::text = current_setting('app.current_tenant_id', true)
+          AND "stockQty" <= "minStock"
+        ORDER BY ("minStock" - "stockQty") DESC, "id" ASC
+        LIMIT 8
+      `,
+      tx.$queryRaw<Array<{ cnt: bigint }>>`
+        SELECT COUNT(*)::bigint AS cnt
+        FROM "Material"
+        WHERE "tenantId"::text = current_setting('app.current_tenant_id', true)
+          AND "stockQty" <= "minStock"
+      `,
       tx.purchaseOrder.findMany({
         take: 5,
-        orderBy: { orderDate: "desc" },
-        include: {
+        orderBy: [{ orderDate: "desc" }, { id: "desc" }],
+        select: {
+          id: true,
+          poNumber: true,
+          orderDate: true,
+          totalAmount: true,
+          approvalStatus: true,
           project: { select: { name: true } },
           party: { select: { name: true } },
         },
@@ -103,22 +148,25 @@ async function DashboardContent() {
       tx.purchaseOrder.count({
         where: { approvalStatus: { in: ["DRAFT", "SENT", "PARTIAL"] } },
       }),
-      tx.material.findMany(),
       tx.ipc.findMany({
         take: 4,
-        orderBy: { periodTo: "desc" },
-        include: {
+        orderBy: [{ periodTo: "desc" }, { id: "desc" }],
+        select: {
+          id: true,
+          ipcNo: true,
+          netAmount: true,
+          periodTo: true,
           contract: {
-            include: {
+            select: {
               party: { select: { name: true } },
               project: { select: { name: true } },
             },
           },
         },
       }),
-      tx.costLedger.findMany({
+      tx.costLedger.aggregate({
         where: { entryType: "ACTUAL" },
-        select: { amount: true },
+        _sum: { amount: true },
       }),
       tx.ncr.count({ where: { status: { not: "CLOSED" } } }),
       tx.rfi.count({ where: { status: { in: ["OPEN", "SUBMITTED"] } } }),
@@ -133,13 +181,17 @@ async function DashboardContent() {
     ]);
     return {
       projects,
-      suppliers,
+      projectCount,
+      activeProjectsCount,
+      projectBudgetAgg,
+      suppliersAgg,
+      lowStockMaterials,
+      lowStockCount: Number(lowStockCountRows[0]?.cnt ?? 0),
       purchaseOrders,
       totalPoCount,
       openPoCount,
-      materials,
       ipcs,
-      actualCosts,
+      actualCostAgg,
       openNcrCount,
       openRfiCount,
       pendingIpcCount,
@@ -149,21 +201,12 @@ async function DashboardContent() {
     };
   });
 
-  const totalBudget = roundMoney(
-    projects.reduce((sum, p) => sum.plus(toDecimal(p.contractValue.toString())), new Decimal(0))
-  );
-  const activeProjectsCount = projects.filter((p) => p.status === "ACTIVE").length;
-  const totalSupplierBalance = roundMoney(
-    suppliers.reduce((sum, s) => sum.plus(toDecimal(s.balance.toString())), new Decimal(0))
-  );
-  const totalActualCost = roundMoney(
-    actualCosts.reduce((sum, c) => sum.plus(toDecimal(c.amount.toString())), new Decimal(0))
-  );
+  const totalBudget = roundMoney(toDecimal(projectBudgetAgg._sum.contractValue?.toString() ?? "0"));
+  const suppliersCount = suppliersAgg._count._all;
+  const totalSupplierBalance = roundMoney(toDecimal(suppliersAgg._sum.balance?.toString() ?? "0"));
+  const totalActualCost = roundMoney(toDecimal(actualCostAgg._sum.amount?.toString() ?? "0"));
   const spendRatioPct =
     totalBudget > 0 ? Math.min(999, Math.round((totalActualCost / totalBudget) * 1000) / 10) : 0;
-  const lowStockMaterials = materials.filter(
-    (m) => Number(m.stockQty) <= Number(m.minStock)
-  );
 
   return (
     <div className="space-y-6">
@@ -183,7 +226,7 @@ async function DashboardContent() {
         <KpiStat
           label="مستحقات الموردين والمقاولين"
           value={formatCurrency(totalSupplierBalance)}
-          caption={`عبر ${suppliers.length} مورد ومقاول معتمد`}
+          caption={`عبر ${suppliersCount} مورد ومقاول معتمد`}
           icon={<Users className="size-4" strokeWidth={1.75} />}
           href="/suppliers"
         />
@@ -196,13 +239,13 @@ async function DashboardContent() {
         />
         <KpiStat
           label="تنبيهات نقص المخزون"
-          value={lowStockMaterials.length}
+          value={lowStockCount}
           caption={
-            lowStockMaterials.length > 0
+            lowStockCount > 0
               ? "مواد وصلت للحد الأدنى للطلب"
               : "جميع المواد ضمن الحد الآمن"
           }
-          captionTone={lowStockMaterials.length > 0 ? "danger" : "positive"}
+          captionTone={lowStockCount > 0 ? "danger" : "positive"}
           icon={<AlertTriangle className="size-4" strokeWidth={1.75} />}
           href="/procurement"
         />
@@ -258,7 +301,7 @@ async function DashboardContent() {
             <div>
               <CardTitle>المشاريع الإنشائية الجارية</CardTitle>
               <CardDescription>
-                متابعة نسب الإنجاز، هياكل WBS، والجدول الزمني (معزول لكل شركة RLS)
+                عرض {projects.length} من أصل {projectCount} مشروع — معزول لكل شركة (RLS)
               </CardDescription>
             </div>
             <Link
@@ -536,13 +579,7 @@ export default function HomePage() {
         </div>
       </div>
 
-      <Suspense
-        fallback={
-          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500 shadow-[var(--shadow-card)]">
-            جاري تحميل بيانات لوحة التحكم...
-          </div>
-        }
-      >
+      <Suspense fallback={<DashboardSkeleton />}>
         <DashboardContent />
       </Suspense>
     </div>

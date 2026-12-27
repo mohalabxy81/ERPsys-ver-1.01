@@ -5,6 +5,7 @@ import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
 import { handleApiError } from "@/lib/api-error";
 import { recordAuditLog } from "@/lib/audit";
 import { deleteAttachmentObject } from "@/lib/documents/storage";
+import { buildThumbnailStorageKey } from "@/lib/documents/image-optimize";
 
 export async function DELETE(
   _req: NextRequest,
@@ -36,6 +37,7 @@ export async function DELETE(
       return NextResponse.json({ error: "المرفق غير موجود" }, { status: 404 });
     }
     await deleteAttachmentObject(deleted.storageKey).catch(() => {});
+    await deleteAttachmentObject(buildThumbnailStorageKey(deleted.storageKey)).catch(() => {});
     return NextResponse.json({ ok: true });
   } catch (error) {
     return handleApiError(error, "تعذر حذف المرفق", "DELETE /api/field/documents/[id]/attachments/[attachmentId]");

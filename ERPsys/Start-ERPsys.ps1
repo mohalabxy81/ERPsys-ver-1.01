@@ -119,7 +119,9 @@ $migrationPaths = @(
   (Join-Path $PSScriptRoot "prisma\migrations\20261214_schedule_activities\migration.sql"),
   (Join-Path $PSScriptRoot "prisma\migrations\20261226_enterprise_platform_customer\migration.sql"),
   (Join-Path $PSScriptRoot "prisma\migrations\20261226_rls_role_permission\migration.sql"),
-  (Join-Path $PSScriptRoot "prisma\migrations\20261226_customer_mfa_and_attachments\migration.sql")
+  (Join-Path $PSScriptRoot "prisma\migrations\20261226_customer_mfa_and_attachments\migration.sql"),
+  (Join-Path $PSScriptRoot "prisma\migrations\20261227_perf_indexes_and_trgm\migration.sql"),
+  (Join-Path $PSScriptRoot "prisma\migrations\20261228_outbox_events\migration.sql")
 )
 foreach ($migrationPath in $migrationPaths) {
   if (Test-Path $migrationPath) {

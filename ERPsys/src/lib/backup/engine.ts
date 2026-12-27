@@ -28,10 +28,11 @@ export type ModelBackupDisposition =
   | "INCLUDED"
   | "GLOBAL_REFERENCE"
   | "EXCLUDED_SESSION_SECRET"
+  | "EXCLUDED_TRANSIENT_QUEUE"
   | "METADATA_ONLY_NO_BINARY_BLOB";
 
 /**
- * Explicit coverage matrix covering EVERY model in prisma/schema.prisma (58 models).
+ * Explicit coverage matrix covering EVERY model in prisma/schema.prisma (59 models).
  */
 export const BACKUP_MODEL_COVERAGE_MATRIX: Readonly<Record<string, ModelBackupDisposition>> = {
   Tenant: "INCLUDED",
@@ -92,6 +93,7 @@ export const BACKUP_MODEL_COVERAGE_MATRIX: Readonly<Record<string, ModelBackupDi
   CustomerMigrationRequest: "INCLUDED",
   CustomerRecoveryRequest: "INCLUDED",
   CustomerSupportTicket: "INCLUDED",
+  OutboxEvent: "EXCLUDED_TRANSIENT_QUEUE",
 };
 
 export interface BackupStorageHealth {
@@ -117,6 +119,20 @@ export interface PortableAttachmentBlob {
   contentBase64: string;
 }
 
+export const DEFAULT_BACKUP_INLINE_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+export interface PortableExternalAttachmentRef {
+  attachmentId: string;
+  documentId: string;
+  version: number;
+  filename: string;
+  mimeType: string;
+  extension: string;
+  sizeBytes: number;
+  sha256: string;
+  storageKey: string;
+}
+
 export interface PortableExportV2 {
   format: typeof BACKUP_FORMAT;
   schemaVersion: string;
@@ -134,6 +150,7 @@ export interface PortableExportV2 {
     apInvoicesGrossAmount: number;
   };
   binaryAttachments?: PortableAttachmentBlob[];
+  externalAttachmentRefs?: PortableExternalAttachmentRef[];
   data: Record<string, unknown>;
 }
 
@@ -507,14 +524,50 @@ export async function exportTenantPortableData(
       storageKey: string;
     }>) ?? [];
     const adapter = getActiveAttachmentStorageAdapter();
+    const rawBudget = Number(process.env.BACKUP_INLINE_ATTACHMENT_MAX_BYTES);
+    const maxInlineBytes =
+      Number.isFinite(rawBudget) && rawBudget >= 0
+        ? rawBudget
+        : DEFAULT_BACKUP_INLINE_ATTACHMENT_MAX_BYTES;
+    let inlineBytesUsed = 0;
     const blobs: PortableAttachmentBlob[] = [];
+    const externalRefs: PortableExternalAttachmentRef[] = [];
     for (const att of attRows) {
+      if (att.sizeBytes > maxInlineBytes || inlineBytesUsed + att.sizeBytes > maxInlineBytes) {
+        externalRefs.push({
+          attachmentId: att.id,
+          documentId: att.documentId,
+          version: att.version,
+          filename: att.filename,
+          mimeType: att.mimeType,
+          extension: att.extension,
+          sizeBytes: att.sizeBytes,
+          sha256: att.sha256,
+          storageKey: att.storageKey,
+        });
+        continue;
+      }
       try {
         const raw = await adapter.getObject(att.storageKey);
         const checkHash = createHash("sha256").update(raw).digest("hex");
         if (checkHash.toLowerCase() !== att.sha256.toLowerCase()) {
           throw new Error(`Attachment SHA-256 mismatch during backup for ${att.filename}`);
         }
+        if (inlineBytesUsed + raw.length > maxInlineBytes) {
+          externalRefs.push({
+            attachmentId: att.id,
+            documentId: att.documentId,
+            version: att.version,
+            filename: att.filename,
+            mimeType: att.mimeType,
+            extension: att.extension,
+            sizeBytes: raw.length,
+            sha256: att.sha256,
+            storageKey: att.storageKey,
+          });
+          continue;
+        }
+        inlineBytesUsed += raw.length;
         blobs.push({
           attachmentId: att.id,
           documentId: att.documentId,
@@ -533,6 +586,9 @@ export async function exportTenantPortableData(
     }
     base.includesBinaryAttachments = true;
     base.binaryAttachments = blobs;
+    if (externalRefs.length > 0) {
+      base.externalAttachmentRefs = externalRefs;
+    }
   }
 
   return base;

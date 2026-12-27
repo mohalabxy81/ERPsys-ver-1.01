@@ -150,28 +150,26 @@ export async function POST(req: NextRequest) {
           };
         }
 
-        for (const r of validRows) {
-          await tx.boqItem.create({
-            data: {
-              tenantId,
-              projectId,
-              wbsId: r.wbsId,
-              itemNo: r.itemNo,
-              description: r.description,
-              descriptionEn: r.descriptionEn,
-              unit: r.unit,
-              qty: r.qty,
-              unitRate: r.unitRate,
-              totalAmount: r.totalAmount,
-              costCode: r.costCode || "CC-IMP-01",
-              locationZone: r.locationZone,
-              sourceType: "EXCEL_IMPORT",
-              status: "DRAFT",
-              createdBy: userId,
-              updatedBy: userId,
-            },
-          });
-        }
+        await tx.boqItem.createMany({
+          data: validRows.map((r) => ({
+            tenantId,
+            projectId,
+            wbsId: r.wbsId,
+            itemNo: r.itemNo,
+            description: r.description,
+            descriptionEn: r.descriptionEn,
+            unit: r.unit,
+            qty: r.qty,
+            unitRate: r.unitRate,
+            totalAmount: r.totalAmount,
+            costCode: r.costCode || "CC-IMP-01",
+            locationZone: r.locationZone,
+            sourceType: "EXCEL_IMPORT",
+            status: "DRAFT",
+            createdBy: userId,
+            updatedBy: userId,
+          })),
+        });
 
         await recordAuditLog(tx, {
           tenantId,

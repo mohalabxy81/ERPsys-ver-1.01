@@ -6,42 +6,85 @@ import { formatDate } from "@/lib/format";
 import { NewFieldEntryForm } from "@/components/NewFieldEntryForm";
 import { EditModalButton } from "@/components/EditModalButton";
 import { HardHat, FileCheck2, ShieldAlert, ClipboardList, FolderGit2 } from "lucide-react";
+import { FieldPageSkeleton } from "@/components/ui/skeletons";
+import { DocumentAttachmentsPanel } from "@/components/DocumentAttachmentsPanel";
 
 async function FieldOpsContent() {
   await connection();
   const { tenantId } = await requirePageSession();
 
-  const { dailyReports, rfis, ncrs, hseIncidents, documents, projects } =
-    await withTenant(tenantId, async (tx) => {
-      const [dailyReports, rfis, ncrs, hseIncidents, documents, projects] =
-        await Promise.all([
-          tx.dailyReport.findMany({
-            orderBy: { reportDate: "desc" },
-            include: { project: { select: { name: true } } },
-          }),
-          tx.rfi.findMany({
-            orderBy: { dueDate: "asc" },
-            include: { project: { select: { name: true } } },
-          }),
-          tx.ncr.findMany({
-            orderBy: { dueDate: "asc" },
-            include: { project: { select: { name: true } } },
-          }),
-          tx.hseIncident.findMany({
-            orderBy: { occurredAt: "desc" },
-            include: { project: { select: { name: true } } },
-          }),
-          tx.document.findMany({
-            orderBy: { docNumber: "asc" },
-            include: { project: { select: { name: true } } },
-          }),
-          tx.project.findMany({
-            where: { deletedAt: null },
-            select: { id: true, name: true },
-          }),
-        ]);
-      return { dailyReports, rfis, ncrs, hseIncidents, documents, projects };
-    });
+  const {
+    dailyReports,
+    rfis,
+    ncrs,
+    hseIncidents,
+    documents,
+    projects,
+    counts,
+  } = await withTenant(tenantId, async (tx) => {
+    const [
+      dailyReports,
+      rfis,
+      ncrs,
+      hseIncidents,
+      documents,
+      projects,
+      dailyCount,
+      rfiCount,
+      ncrCount,
+      hseCount,
+      docCount,
+    ] = await Promise.all([
+      tx.dailyReport.findMany({
+        orderBy: [{ reportDate: "desc" }, { id: "desc" }],
+        take: 50,
+        include: { project: { select: { name: true } } },
+      }),
+      tx.rfi.findMany({
+        orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+        take: 50,
+        include: { project: { select: { name: true } } },
+      }),
+      tx.ncr.findMany({
+        orderBy: [{ dueDate: "asc" }, { id: "asc" }],
+        take: 50,
+        include: { project: { select: { name: true } } },
+      }),
+      tx.hseIncident.findMany({
+        orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+        take: 50,
+        include: { project: { select: { name: true } } },
+      }),
+      tx.document.findMany({
+        orderBy: [{ docNumber: "asc" }, { id: "asc" }],
+        take: 50,
+        include: {
+          project: { select: { name: true } },
+          _count: { select: { attachments: true } },
+        },
+      }),
+      tx.project.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 100,
+        select: { id: true, name: true },
+      }),
+      tx.dailyReport.count(),
+      tx.rfi.count(),
+      tx.ncr.count(),
+      tx.hseIncident.count(),
+      tx.document.count(),
+    ]);
+    return {
+      dailyReports,
+      rfis,
+      ncrs,
+      hseIncidents,
+      documents,
+      projects,
+      counts: { dailyCount, rfiCount, ncrCount, hseCount, docCount },
+    };
+  });
 
   return (
     <div className="space-y-6">
@@ -60,35 +103,35 @@ async function FieldOpsContent() {
             <ClipboardList className="w-4 h-4 text-amber-500" />
             <span>التقارير اليومية</span>
           </div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{dailyReports.length}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">{counts.dailyCount}</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <FileCheck2 className="w-4 h-4 text-blue-500" />
             <span>طلبات الاستفسار RFI</span>
           </div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{rfis.length}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">{counts.rfiCount}</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <HardHat className="w-4 h-4 text-orange-500" />
             <span>عدم المطابقة NCR</span>
           </div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{ncrs.length}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">{counts.ncrCount}</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <ShieldAlert className="w-4 h-4 text-rose-500" />
             <span>حوادث السلامة HSE</span>
           </div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{hseIncidents.length}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">{counts.hseCount}</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <FolderGit2 className="w-4 h-4 text-emerald-500" />
             <span>الوثائق CDE</span>
           </div>
-          <div className="text-xl font-bold text-slate-900 mt-1">{documents.length}</div>
+          <div className="text-xl font-bold text-slate-900 mt-1">{counts.docCount}</div>
         </div>
       </div>
 
@@ -151,6 +194,12 @@ async function FieldOpsContent() {
                     <span className="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
                       {doc.cdeState} • {doc.revision}
                     </span>
+                    <DocumentAttachmentsPanel
+                      documentId={doc.id}
+                      docNumber={doc.docNumber}
+                      docTitle={doc.title}
+                      initialCount={doc._count.attachments}
+                    />
                     <EditModalButton
                       title={`تعديل الوثيقة: ${doc.docNumber}`}
                       endpoint="/api/field/documents"
@@ -319,13 +368,7 @@ async function FieldOpsContent() {
 
 export default function FieldPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          جاري تحميل بيانات العمليات الميدانية...
-        </div>
-      }
-    >
+    <Suspense fallback={<FieldPageSkeleton />}>
       <FieldOpsContent />
     </Suspense>
   );

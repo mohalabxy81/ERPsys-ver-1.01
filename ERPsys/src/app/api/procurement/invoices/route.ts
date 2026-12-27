@@ -8,13 +8,20 @@ import { roundMoney, toDecimal } from "@/lib/math/calculations";
 import { recordAuditLog } from "@/lib/audit";
 import Decimal from "decimal.js";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("procurement:read");
-    const invoices = await withTenant(tenantId, (tx) =>
+    const pagination = parsePaginationParams(req.nextUrl.searchParams);
+    const rows = await withTenant(tenantId, (tx) =>
       tx.apInvoice.findMany({
-        orderBy: { invoiceDate: "desc" },
+        orderBy: [{ invoiceDate: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
         include: {
           po: { select: { poNumber: true } },
           party: { select: { name: true } },
@@ -26,7 +33,8 @@ export async function GET() {
         },
       })
     );
-    return NextResponse.json(invoices);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(
       error,

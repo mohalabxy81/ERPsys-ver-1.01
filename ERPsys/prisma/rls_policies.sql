@@ -29,7 +29,7 @@ DECLARE
     'FinishSystem', 'FinishSystemLayer', 'QuantityEstimateLine', 'ScheduleActivity',
     'CustomerLicenseState', 'CustomerBackupRecord', 'CustomerUpdateRequest',
     'CustomerMigrationRequest', 'CustomerRecoveryRequest', 'CustomerSupportTicket',
-    'DocumentAttachment'
+    'DocumentAttachment', 'OutboxEvent'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP

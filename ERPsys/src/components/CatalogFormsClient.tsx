@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, X } from "lucide-react";
+import { Plus, Upload, X } from "lucide-react";
 
 interface OptionItem {
   id: string;
@@ -23,7 +23,27 @@ export function CatalogFormsClient({
   suppliers: OptionItem[];
 }) {
   const router = useRouter();
-  const [modal, setModal] = useState<"brand" | "spec" | "product" | "offer" | null>(null);
+  const [modal, setModal] = useState<"brand" | "spec" | "product" | "offer" | "importOffers" | null>(null);
+  const [importText, setImportText] = useState(`[
+  {
+    "supplierCode": "SUP-001",
+    "brandCode": "JOTUN",
+    "manufacturerSku": "SKU-001",
+    "unitPrice": 120,
+    "saleUnit": "برميل",
+    "packContentQty": 18,
+    "validFrom": "2026-01-01",
+    "validTo": "2026-12-31"
+  }
+]`);
+  const [importResult, setImportResult] = useState<{
+    canCommit?: boolean;
+    committed?: boolean;
+    validCount?: number;
+    errorCount?: number;
+    importedCount?: number;
+    errors?: Array<{ rowNumber: number; ref: string; message: string }>;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
@@ -150,6 +170,19 @@ export function CatalogFormsClient({
         >
           <Plus className="w-3.5 h-3.5" />
           <span>عرض سعر مورد</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setError("");
+            setImportResult(null);
+            setModal("importOffers");
+          }}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>استيراد عروض (JSON)</span>
         </button>
       </div>
 
@@ -512,6 +545,93 @@ export function CatalogFormsClient({
                   {loading ? "جاري الحفظ..." : "حفظ عرض السعر"}
                 </button>
               </form>
+            )}
+
+            {modal === "importOffers" && (
+              <div className="space-y-3 text-xs">
+                <p className="text-slate-600">
+                  الصق مصفوفة JSON لعروض الموردين للمعاينة والتحقق قبل الحفظ دفعة واحدة (<code>createMany</code>).
+                </p>
+                <textarea
+                  rows={8}
+                  value={importText}
+                  onChange={(e) => setImportText(e.target.value)}
+                  dir="ltr"
+                  className="w-full p-2.5 rounded-lg border border-slate-300 font-mono text-[11px]"
+                />
+                {importResult && (
+                  <div className="p-2.5 rounded-lg border bg-slate-50 space-y-1">
+                    <div>
+                      صالح: <b>{importResult.validCount ?? importResult.importedCount ?? 0}</b> • أخطاء:{" "}
+                      <b>{importResult.errorCount ?? 0}</b>
+                    </div>
+                    {importResult.errors?.slice(0, 5).map((err, i) => (
+                      <div key={i} className="text-rose-700">
+                        صف {err.rowNumber} ({err.ref}): {err.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={async () => {
+                      setLoading(true);
+                      setError("");
+                      try {
+                        const rows = JSON.parse(importText);
+                        const res = await fetch("/api/catalog/import-preview", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ mode: "preview", rows }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) setError(data.error || "فشلت المعاينة");
+                        else setImportResult(data);
+                      } catch {
+                        setError("صيغة JSON غير صالحة");
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="flex-1 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold cursor-pointer"
+                  >
+                    معاينة والتحقق
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading || !importResult?.canCommit}
+                    onClick={async () => {
+                      setLoading(true);
+                      setError("");
+                      try {
+                        const rows = JSON.parse(importText);
+                        const res = await fetch("/api/catalog/import-preview", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ mode: "commit", rows }),
+                        });
+                        const data = await res.json();
+                        if (!res.ok) setError(data.error || "فشل الاستيراد");
+                        else {
+                          setMsg(`تم استيراد ${data.importedCount ?? 0} عرض سعر بنجاح`);
+                          setModal(null);
+                          setImportResult(null);
+                          router.refresh();
+                        }
+                      } catch {
+                        setError("تعذر تنفيذ الاستيراد");
+                      } finally {
+                        setLoading(false);
+                      }
+                    }}
+                    className="flex-1 py-2 rounded-lg bg-amber-500 text-slate-950 font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    تأكيد الحفظ
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>

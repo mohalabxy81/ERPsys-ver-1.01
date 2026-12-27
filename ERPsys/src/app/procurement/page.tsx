@@ -1,9 +1,12 @@
 import { Suspense } from "react";
+import { ModulePageSkeleton } from "@/components/ui/skeletons";
 import { connection } from "next/server";
 import Link from "next/link";
 import { Printer } from "lucide-react";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
+import { checkPagePermission } from "@/lib/auth/rbac";
+import { AccessDeniedView } from "@/components/ui/access-denied";
 import {
   formatCurrency,
   formatDate,
@@ -17,23 +20,37 @@ import { NewMaterialForm } from "@/components/NewMaterialForm";
 
 async function ProcurementContent() {
   await connection();
-  const { tenantId } = await requirePageSession();
+  const session = await requirePageSession();
+  const { tenantId } = session;
+  if (!(await checkPagePermission(session, "procurement:read"))) {
+    return (
+      <AccessDeniedView
+        pageTitle="المشتريات والمخزون"
+        requiredPermission="procurement:read"
+      />
+    );
+  }
 
   const { purchaseOrders, materials, invoices, projects, suppliers } =
     await withTenant(tenantId, async (tx) => {
       const [purchaseOrders, materials, invoices, projects, suppliers] =
         await Promise.all([
           tx.purchaseOrder.findMany({
-            orderBy: { orderDate: "desc" },
+            orderBy: [{ orderDate: "desc" }, { id: "desc" }],
+            take: 50,
             include: {
               project: { select: { name: true } },
               party: { select: { name: true } },
               lines: { include: { grns: true } },
             },
           }),
-          tx.material.findMany({ orderBy: { category: "asc" } }),
+          tx.material.findMany({
+            orderBy: [{ category: "asc" }, { id: "asc" }],
+            take: 100,
+          }),
           tx.apInvoice.findMany({
-            orderBy: { invoiceDate: "desc" },
+            orderBy: [{ invoiceDate: "desc" }, { id: "desc" }],
+            take: 50,
             include: {
               po: { select: { poNumber: true } },
               party: { select: { name: true } },
@@ -41,6 +58,8 @@ async function ProcurementContent() {
           }),
           tx.project.findMany({
             where: { deletedAt: null },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: 100,
             select: { id: true, name: true },
           }),
           tx.party.findMany({
@@ -48,6 +67,8 @@ async function ProcurementContent() {
               deletedAt: null,
               type: { in: ["MATERIAL_SUPPLIER", "EQUIPMENT_RENTAL"] },
             },
+            orderBy: [{ name: "asc" }, { id: "asc" }],
+            take: 100,
             select: { id: true, name: true },
           }),
         ]);
@@ -348,11 +369,7 @@ async function ProcurementContent() {
 export default function ProcurementPage() {
   return (
     <Suspense
-      fallback={
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          جاري تحميل بيانات المشتريات والمواد...
-        </div>
-      }
+      fallback={<ModulePageSkeleton kpiCount={4} tableCols={6} tableRows={6} />}
     >
       <ProcurementContent />
     </Suspense>

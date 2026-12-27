@@ -121,28 +121,26 @@ export async function POST(req: NextRequest) {
           return { committed: false, canCommit: false, validCount: validRows.length, errorCount: errors.length, errors };
         }
 
-        for (const v of validRows) {
-          await tx.supplierOffer.create({
-            data: {
-              tenantId,
-              partyId: v.partyId,
-              productId: v.productId,
-              specId: v.specId,
-              unitPrice: Number(v.row.unitPrice),
-              saleUnit: String(v.row.saleUnit).trim(),
-              packContentQty: Number(v.row.packContentQty),
-              discountPct: Number(v.row.discountPct ?? 0),
-              taxRatePct: Number(v.row.taxRatePct ?? 0.15),
-              deliveryFee: Number(v.row.deliveryFee ?? 0),
-              validFrom: new Date(v.row.validFrom),
-              validTo: new Date(v.row.validTo),
-              isSpecCompliant: true,
-              isApproved: false,
-              createdBy: userId,
-              updatedBy: userId,
-            },
-          });
-        }
+        await tx.supplierOffer.createMany({
+          data: validRows.map((v) => ({
+            tenantId,
+            partyId: v.partyId,
+            productId: v.productId,
+            specId: v.specId,
+            unitPrice: Number(v.row.unitPrice),
+            saleUnit: String(v.row.saleUnit).trim(),
+            packContentQty: Number(v.row.packContentQty),
+            discountPct: Number(v.row.discountPct ?? 0),
+            taxRatePct: Number(v.row.taxRatePct ?? 0.15),
+            deliveryFee: Number(v.row.deliveryFee ?? 0),
+            validFrom: new Date(v.row.validFrom),
+            validTo: new Date(v.row.validTo),
+            isSpecCompliant: true,
+            isApproved: false,
+            createdBy: userId,
+            updatedBy: userId,
+          })),
+        });
 
         await recordAuditLog(tx, {
           tenantId,

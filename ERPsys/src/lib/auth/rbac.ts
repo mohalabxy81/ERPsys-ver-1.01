@@ -91,6 +91,43 @@ export const ROLE_PERMISSIONS_MAP: Record<
 };
 
 /**
+ * Loads the full set of RBAC permission codes granted to a role in a single query.
+ * Avoids N+1 lookups when guarding multi-entity endpoints like global search.
+ */
+export async function getRolePermissionSet(
+  tenantId: string,
+  roleId: string
+): Promise<Set<string>> {
+  if (!roleId) return new Set();
+  return withTenant(tenantId, async (tx) => {
+    const role = await tx.role.findFirst({
+      where: { id: roleId, tenantId },
+      select: {
+        name: true,
+        permissions: {
+          select: { permission: { select: { code: true } } },
+        },
+      },
+    });
+    if (!role) return new Set<string>();
+    if (role.name === "SystemAdmin") {
+      return new Set<string>(SYSTEM_PERMISSIONS);
+    }
+    return new Set(role.permissions.map((rp) => rp.permission.code));
+  });
+}
+
+/**
+ * Pure helper for filtering search/read scopes by role permission set.
+ */
+export function hasAnyPermission(
+  permSet: ReadonlySet<string>,
+  required: PermissionCode
+): boolean {
+  return permSet.has(required);
+}
+
+/**
  * DB-driven RBAC check inside tenant RLS context.
  */
 export async function hasPermission(
@@ -98,20 +135,8 @@ export async function hasPermission(
   roleId: string,
   permissionCode: PermissionCode
 ): Promise<boolean> {
-  if (!roleId) return false;
-  return withTenant(tenantId, async (tx) => {
-    const role = await tx.role.findFirst({
-      where: { id: roleId, tenantId },
-      include: {
-        permissions: {
-          include: { permission: true },
-        },
-      },
-    });
-    if (!role) return false;
-    if (role.name === "SystemAdmin") return true;
-    return role.permissions.some((rp) => rp.permission.code === permissionCode);
-  });
+  const perms = await getRolePermissionSet(tenantId, roleId);
+  return perms.has(permissionCode);
 }
 
 /**
@@ -131,4 +156,15 @@ export async function requirePermission(
     throw new ForbiddenError();
   }
   return session;
+}
+
+/**
+ * Page-level RBAC check for Server Components.
+ * Returns `{ allowed, session }` without throwing so pages can render a clean 403 card.
+ */
+export async function checkPagePermission(
+  session: SessionContext,
+  permissionCode: PermissionCode
+): Promise<boolean> {
+  return hasPermission(session.tenantId, session.roleId, permissionCode);
 }

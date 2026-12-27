@@ -557,6 +557,27 @@ export function SettingsStudioClient({ roleName }: { roleName: string }) {
                               >
                                 {u.isActive ? t("تعطيل", "Disable") : t("تفعيل", "Enable")}
                               </button>
+                              <button
+                                type="button"
+                                className="text-slate-700 hover:text-rose-700 hover:underline cursor-pointer"
+                                onClick={async () => {
+                                  const reason = window.prompt(
+                                    t("أدخل سبب إعادة ضبط التحقق الثنائي (5 أحرف على الأقل):", "Reason for MFA reset (min 5 chars):")
+                                  );
+                                  if (!reason || reason.trim().length < 5) return;
+                                  try {
+                                    await apiJson("/api/auth/mfa/reset", {
+                                      method: "POST",
+                                      body: JSON.stringify({ targetUserId: u.id, reason: reason.trim() }),
+                                    });
+                                    notify(t("تمت إعادة ضبط التحقق الثنائي (MFA) للمستخدم", "User MFA reset successfully"));
+                                  } catch (err) {
+                                    notify(err instanceof Error ? err.message : "Error", "err");
+                                  }
+                                }}
+                              >
+                                {t("إعادة ضبط MFA", "Reset MFA")}
+                              </button>
                             </td>
                           </tr>
                         ))}

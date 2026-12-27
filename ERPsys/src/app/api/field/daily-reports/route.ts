@@ -4,17 +4,28 @@ import { requirePermission } from "@/lib/auth/rbac";
 import { handleApiError } from "@/lib/api-error";
 import { recordAuditLog } from "@/lib/audit";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("projects:read");
-    const reports = await withTenant(tenantId, (tx) =>
+    const pagination = parsePaginationParams(req.nextUrl.searchParams, {
+      defaultLimit: 50,
+      maxLimit: 100,
+    });
+    const rows = await withTenant(tenantId, (tx) =>
       tx.dailyReport.findMany({
-        orderBy: { reportDate: "desc" },
+        orderBy: [{ reportDate: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
         include: { project: { select: { code: true, name: true } } },
       })
     );
-    return NextResponse.json(reports);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(error, "تعذر جلب التقارير اليومية", "GET /api/field/daily-reports error");
   }

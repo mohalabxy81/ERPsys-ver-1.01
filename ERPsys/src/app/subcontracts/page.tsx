@@ -1,9 +1,12 @@
 import { Suspense } from "react";
+import { ModulePageSkeleton } from "@/components/ui/skeletons";
 import { connection } from "next/server";
 import Link from "next/link";
 import { Printer } from "lucide-react";
 import { withTenant } from "@/lib/prisma";
 import { requirePageSession } from "@/lib/tenant";
+import { checkPagePermission } from "@/lib/auth/rbac";
+import { AccessDeniedView } from "@/components/ui/access-denied";
 import { buildZatcaTlvQr } from "@/lib/zatca/tlv";
 import {
   formatCurrency,
@@ -21,7 +24,16 @@ import {
 
 async function SubcontractsList() {
   await connection();
-  const { tenantId } = await requirePageSession();
+  const session = await requirePageSession();
+  const { tenantId } = session;
+  if (!(await checkPagePermission(session, "commercial:read"))) {
+    return (
+      <AccessDeniedView
+        pageTitle="عقود الباطن والمستخلصات"
+        requiredPermission="commercial:read"
+      />
+    );
+  }
 
   const contracts = await withTenant(tenantId, (tx) =>
     tx.contract.findMany({
@@ -287,11 +299,7 @@ async function SubcontractsList() {
 export default function SubcontractsPage() {
   return (
     <Suspense
-      fallback={
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          جاري تحميل عقود الباطن...
-        </div>
-      }
+      fallback={<ModulePageSkeleton kpiCount={4} tableCols={6} tableRows={6} />}
     >
       <SubcontractsList />
     </Suspense>

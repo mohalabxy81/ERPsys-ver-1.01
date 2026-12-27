@@ -110,9 +110,16 @@ export class PgPlatformStore {
     migratedFromJson: boolean;
     bootstrappedFresh: boolean;
   }> {
-    if (options?.autoMigrate !== false && fs.existsSync(this.migrationSqlPath)) {
-      const sql = fs.readFileSync(this.migrationSqlPath, "utf8");
-      await this.pool.query(sql);
+    if (options?.autoMigrate !== false) {
+      const migFiles = [
+        this.migrationSqlPath,
+        path.resolve("prisma/migrations/20261227_perf_fk_indexes/migration.sql"),
+      ];
+      for (const f of migFiles) {
+        if (fs.existsSync(f)) {
+          await this.pool.query(fs.readFileSync(f, "utf8"));
+        }
+      }
     }
 
     const existing = await this.pool.query<{ valueJson: PlatformStoreState }>(

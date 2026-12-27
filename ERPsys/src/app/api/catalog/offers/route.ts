@@ -5,6 +5,11 @@ import { handleApiError } from "@/lib/api-error";
 import { compareOffersForSpec } from "@/lib/math/offers";
 import { recordAuditLog } from "@/lib/audit";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
 export async function GET(req: NextRequest) {
   try {
@@ -20,11 +25,16 @@ export async function GET(req: NextRequest) {
       orderPackQtyParam && Number(orderPackQtyParam) > 0
         ? Number(orderPackQtyParam)
         : undefined;
+    const pagination = parsePaginationParams(req.nextUrl.searchParams, {
+      defaultLimit: compare ? 100 : 50,
+      maxLimit: compare ? 200 : 100,
+    });
 
-    const offers = await withTenant(tenantId, (tx) =>
+    const rows = await withTenant(tenantId, (tx) =>
       tx.supplierOffer.findMany({
         where: specId ? { specId } : undefined,
-        orderBy: { validTo: "desc" },
+        orderBy: [{ validTo: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
         include: {
           party: { select: { id: true, code: true, name: true } },
           product: {
@@ -34,6 +44,7 @@ export async function GET(req: NextRequest) {
         },
       })
     );
+    const { items: offers, headers } = slicePaginatedRows(rows, pagination.limit);
 
     if (compare) {
       const comparison = compareOffersForSpec(
@@ -64,10 +75,10 @@ export async function GET(req: NextRequest) {
         })),
         { targetProductId, compareBy, orderPackQty }
       );
-      return NextResponse.json({ rawCount: offers.length, ...comparison });
+      return NextResponse.json({ rawCount: offers.length, ...comparison }, { headers });
     }
 
-    return NextResponse.json(offers);
+    return NextResponse.json(offers, { headers });
   } catch (error) {
     return handleApiError(error, "تعذر جلب عروض الموردين", "GET /api/catalog/offers error");
   }

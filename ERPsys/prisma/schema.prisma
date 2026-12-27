@@ -44,6 +44,7 @@ model Tenant {
   recoveryRequests CustomerRecoveryRequest[]
   supportTickets CustomerSupportTicket[]
   documentAttachments DocumentAttachment[]
+  outboxEvents OutboxEvent[]
 }
 
 model OrganizationUnit {
@@ -114,6 +115,7 @@ model User {
   @@unique([tenantId, email])
   @@unique([tenantId, username])
   @@index([tenantId])
+  @@index([roleId])
 }
 
 model RefreshToken {
@@ -141,6 +143,8 @@ model AuditLog {
   user      User?    @relation(fields: [userId], references: [id])
 
   @@index([tenantId, entity, createdAt])
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([userId])
 }
 
 model Notification {
@@ -226,6 +230,7 @@ model ContractorWorkRate {
 
   @@unique([tenantId, rateCode])
   @@index([tenantId, specialty])
+  @@index([partyId])
 }
 
 model Project {
@@ -270,6 +275,8 @@ model Project {
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([clientId])
 }
 
 model WbsNode {
@@ -334,6 +341,7 @@ model BoqItem {
 
   @@index([tenantId, projectId, costCode])
   @@index([tenantId, projectId, parentId])
+  @@index([wbsId])
 }
 
 model BoqRevision {
@@ -492,6 +500,7 @@ model Contract {
   ipcs           Ipc[]
 
   @@index([tenantId, projectId])
+  @@index([partyId])
 }
 
 model VariationOrder {
@@ -555,6 +564,7 @@ model IpcLine {
   boq        BoqItem @relation(fields: [boqId], references: [id])
 
   @@index([tenantId, ipcId])
+  @@index([boqId])
 }
 
 model PurchaseOrder {
@@ -574,6 +584,9 @@ model PurchaseOrder {
   invoices       ApInvoice[]
 
   @@unique([tenantId, poNumber])
+  @@index([tenantId, orderDate(sort: Desc), id(sort: Desc)])
+  @@index([projectId])
+  @@index([partyId])
 }
 
 model PoLine {
@@ -589,6 +602,9 @@ model PoLine {
   po           PurchaseOrder   @relation(fields: [poId], references: [id])
   grns         GoodsReceipt[]
   invoiceLines ApInvoiceLine[]
+
+  @@index([tenantId, poId])
+  @@index([poId])
 }
 
 model GoodsReceipt {
@@ -600,6 +616,9 @@ model GoodsReceipt {
   receivedBy   String
   poLine       PoLine      @relation(fields: [poLineId], references: [id])
   stockMoves   StockMove[]
+
+  @@index([tenantId, poLineId])
+  @@index([poLineId])
 }
 
 model StockMove {
@@ -614,6 +633,8 @@ model StockMove {
   grn       GoodsReceipt? @relation(fields: [grnId], references: [id])
 
   @@index([tenantId, projectId, costCode])
+  @@index([tenantId, moveDate(sort: Desc), id(sort: Desc)])
+  @@index([grnId])
 }
 
 model ApInvoice {
@@ -634,6 +655,8 @@ model ApInvoice {
 
   @@unique([tenantId, partyId, vendorInvoiceNo])
   @@index([tenantId, matchStatus])
+  @@index([tenantId, invoiceDate(sort: Desc), id(sort: Desc)])
+  @@index([poId])
 }
 
 model ApInvoiceLine {
@@ -664,6 +687,8 @@ model CostLedger {
   project    Project  @relation(fields: [projectId], references: [id])
 
   @@index([tenantId, projectId, costCode, entryType])
+  @@index([tenantId, entryDate(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, entryType])
 }
 
 model Cashflow {
@@ -678,6 +703,8 @@ model Cashflow {
   project       Project  @relation(fields: [projectId], references: [id])
 
   @@index([tenantId, projectId])
+  @@index([tenantId, flowDate(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, direction])
 }
 
 model DailyReport {
@@ -691,6 +718,9 @@ model DailyReport {
   workExecuted   String
   blockers       String?
   project        Project  @relation(fields: [projectId], references: [id])
+
+  @@index([tenantId, reportDate(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, projectId])
 }
 
 model Rfi {
@@ -702,6 +732,9 @@ model Rfi {
   dueDate    DateTime
   assignedTo String
   project    Project  @relation(fields: [projectId], references: [id])
+
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, projectId])
 }
 
 model Ncr {
@@ -713,6 +746,9 @@ model Ncr {
   status      String
   dueDate     DateTime
   project     Project  @relation(fields: [projectId], references: [id])
+
+  @@index([tenantId, status, dueDate])
+  @@index([tenantId, projectId])
 }
 
 model HseIncident {
@@ -724,6 +760,9 @@ model HseIncident {
   occurredAt  DateTime
   actionTaken String
   project     Project  @relation(fields: [projectId], references: [id])
+
+  @@index([tenantId, occurredAt(sort: Desc), id(sort: Desc)])
+  @@index([tenantId, projectId])
 }
 
 model Document {
@@ -738,6 +777,7 @@ model Document {
   attachments DocumentAttachment[]
 
   @@unique([tenantId, docNumber])
+  @@index([tenantId, projectId])
 }
 
 model DocumentAttachment {
@@ -987,6 +1027,8 @@ model FinishSystemLayer {
   product             CommercialProduct? @relation(fields: [productId], references: [id])
 
   @@index([tenantId, finishSystemId])
+  @@index([specId])
+  @@index([productId])
 }
 
 model QuantityEstimateLine {
@@ -1026,6 +1068,10 @@ model QuantityEstimateLine {
 
   @@index([tenantId, projectId])
   @@index([tenantId, boqItemId])
+  @@index([spaceId])
+  @@index([specId])
+  @@index([productId])
+  @@index([supplierOfferId])
 }
 
 model ScheduleActivity {
@@ -1049,6 +1095,7 @@ model ScheduleActivity {
 
   @@unique([tenantId, projectId, activityCode])
   @@index([tenantId, projectId])
+  @@index([wbsId])
 }
 
 // ==================================================
@@ -1184,4 +1231,31 @@ model CustomerSupportTicket {
 
   @@unique([tenantId, ticketNo])
   @@index([tenantId, status])
+}
+
+model OutboxEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @db.Uuid
+  eventType      String
+  aggregateType  String?
+  aggregateId    String?
+  idempotencyKey String
+  payloadJson    Json
+  status         String    @default("PENDING")
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(5)
+  nextRunAt      DateTime  @default(now())
+  lockedAt       DateTime?
+  lockedBy       String?
+  lastError      String?
+  processedAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tenant         Tenant    @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, status, nextRunAt])
+  @@index([tenantId, eventType, status])
+  @@index([tenantId, createdAt(sort: Desc), id(sort: Desc)])
 }

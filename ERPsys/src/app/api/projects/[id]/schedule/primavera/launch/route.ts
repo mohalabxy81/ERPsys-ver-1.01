@@ -43,7 +43,17 @@ function parseDeps(raw: unknown): CpmDependency[] {
     }));
 }
 
+function isCloudDeployment(): boolean {
+  return process.env.DEPLOYMENT_MODE?.trim().toUpperCase() === "CLOUD";
+}
+
 export async function GET() {
+  if (isCloudDeployment()) {
+    return NextResponse.json(
+      { error: "Not Found: تشغيل Primavera المحلي معطل في بيئة السحابة (CLOUD)." },
+      { status: 404 }
+    );
+  }
   try {
     await requirePermission("projects:read");
     const detected = detectInstalledPrimavera();
@@ -65,6 +75,12 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (isCloudDeployment()) {
+    return NextResponse.json(
+      { error: "Not Found: تشغيل Primavera المحلي معطل في بيئة السحابة (CLOUD)." },
+      { status: 404 }
+    );
+  }
   try {
     const { id: projectId } = await context.params;
     const { tenantId } = await requirePermission("projects:read");

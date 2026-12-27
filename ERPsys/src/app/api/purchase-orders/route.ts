@@ -6,13 +6,20 @@ import { calculateBoqLineTotal, roundMoney, toDecimal } from "@/lib/math/calcula
 import { recordAuditLog } from "@/lib/audit";
 import Decimal from "decimal.js";
 import { assertTenantLicenseWritable } from "@/lib/licensing/guard";
+import {
+  buildCursorArgs,
+  parsePaginationParams,
+  slicePaginatedRows,
+} from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const { tenantId } = await requirePermission("procurement:read");
-    const purchaseOrders = await withTenant(tenantId, (tx) =>
+    const pagination = parsePaginationParams(req.nextUrl.searchParams);
+    const rows = await withTenant(tenantId, (tx) =>
       tx.purchaseOrder.findMany({
-        orderBy: { orderDate: "desc" },
+        orderBy: [{ orderDate: "desc" }, { id: "desc" }],
+        ...buildCursorArgs(pagination),
         include: {
           project: { select: { code: true, name: true } },
           party: { select: { code: true, name: true } },
@@ -20,7 +27,8 @@ export async function GET() {
         },
       })
     );
-    return NextResponse.json(purchaseOrders);
+    const { items, headers } = slicePaginatedRows(rows, pagination.limit);
+    return NextResponse.json(items, { headers });
   } catch (error) {
     return handleApiError(
       error,
