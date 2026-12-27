@@ -679,24 +679,91 @@ import { computeOutboxBackoffMs, enqueueOutboxEvent, processTenantOutboxBatch } 
   });
 
   test("PostgreSQL RLS: strict multi-tenant isolation on SupplierOffer and ProjectSpace", async () => {
-    const tenantA = await prisma.tenant.findUnique({ where: { slug: "mimar-default" } });
-    assert.ok(tenantA);
-
-    const tenantAOfferCount = await withTenant(tenantA.id, (tx) => tx.supplierOffer.count());
-    assert.ok(tenantAOfferCount >= 3);
-
+    const ts = Date.now();
+    const tenantA = await prisma.tenant.create({
+      data: { slug: `rls-cat-a-${ts}`, name: "شركة أ اختبار الدليل" },
+    });
     const tenantB = await prisma.tenant.create({
-      data: { slug: `rls-cat-${Date.now()}`, name: "شركة عزل الدليل" },
+      data: { slug: `rls-cat-b-${ts}`, name: "شركة ب عزل الدليل" },
     });
 
     try {
+      await withTenant(tenantA.id, async (tx) => {
+        const category = await tx.materialCategory.create({
+          data: { tenantId: tenantA.id, code: `CAT-${ts}`, name: "دهانات" },
+        });
+        const spec = await tx.materialSpec.create({
+          data: { tenantId: tenantA.id, categoryId: category.id, code: `SPEC-${ts}`, name: "دهان داخلي", baseUnit: "لتر" },
+        });
+        const brand = await tx.brand.create({
+          data: { tenantId: tenantA.id, code: `BRD-${ts}`, name: "BrandA", manufacturer: "MfgA" },
+        });
+        const product = await tx.commercialProduct.create({
+          data: {
+            tenantId: tenantA.id,
+            specId: spec.id,
+            brandId: brand.id,
+            manufacturerSku: `SKU-${ts}`,
+            name: "Product A",
+            baseUnit: "لتر",
+            packUnit: "برميل",
+            packContentQty: 18,
+          },
+        });
+        const party = await tx.party.create({
+          data: { tenantId: tenantA.id, type: "MATERIAL_SUPPLIER", name: "Supplier A", createdBy: "test", updatedBy: "test" },
+        });
+        const client = await tx.party.create({
+          data: { tenantId: tenantA.id, type: "CLIENT", name: "Client A", createdBy: "test", updatedBy: "test" },
+        });
+        const project = await tx.project.create({
+          data: { tenantId: tenantA.id, code: `PRJ-CAT-${ts}`, name: "Proj A", clientId: client.id, contractValue: 1000, createdBy: "test", updatedBy: "test" },
+        });
+        await tx.projectSpace.create({
+          data: { tenantId: tenantA.id, projectId: project.id, spaceName: "Living Room" },
+        });
+        const validFrom = new Date(Date.now() - 86400000);
+        const validTo = new Date(Date.now() + 86400000 * 30);
+        await tx.supplierOffer.createMany({
+          data: [100, 110, 120].map((unitPrice) => ({
+            tenantId: tenantA.id,
+            partyId: party.id,
+            productId: product.id,
+            specId: spec.id,
+            unitPrice,
+            saleUnit: "برميل",
+            packContentQty: 18,
+            validFrom,
+            validTo,
+            createdBy: "test",
+            updatedBy: "test",
+          })),
+        });
+      });
+
+      const [tenantAOfferCount, tenantASpaceCount] = await withTenant(tenantA.id, (tx) =>
+        Promise.all([tx.supplierOffer.count(), tx.projectSpace.count()])
+      );
+      assert.equal(tenantAOfferCount, 3);
+      assert.equal(tenantASpaceCount, 1);
+
       const [bOffers, bSpaces] = await withTenant(tenantB.id, (tx) =>
         Promise.all([tx.supplierOffer.count(), tx.projectSpace.count()])
       );
       assert.equal(bOffers, 0);
       assert.equal(bSpaces, 0);
     } finally {
-      await prisma.tenant.delete({ where: { id: tenantB.id } });
+      await withTenant(tenantA.id, async (tx) => {
+        await tx.supplierOffer.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.projectSpace.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.project.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.commercialProduct.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.brand.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.materialSpec.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.materialCategory.deleteMany({ where: { tenantId: tenantA.id } });
+        await tx.party.deleteMany({ where: { tenantId: tenantA.id } });
+      });
+      await prisma.tenant.deleteMany({ where: { id: { in: [tenantA.id, tenantB.id] } } });
     }
   });
 
